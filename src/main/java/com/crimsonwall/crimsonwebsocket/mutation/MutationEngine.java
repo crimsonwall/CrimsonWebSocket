@@ -111,10 +111,11 @@ public final class MutationEngine {
         if (mutated == null) {
             return null;
         }
-        if (ProtocolDecoders.isKnownProtocol(payload)) {
-            return ProtocolDecoders.applyJsonBody(payload, mutated);
-        }
-        return mutated;
+        // Put the mutated body back. Keep the outer frame and the record separator.
+        String result = mutated;
+        return ProtocolDecoders.jsonPayload(payload) == null
+                ? result
+                : ProtocolDecoders.editJson(payload, ignored -> result);
     }
 
     /**

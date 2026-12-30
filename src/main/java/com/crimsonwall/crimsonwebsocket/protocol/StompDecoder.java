@@ -17,7 +17,10 @@
  */
 package com.crimsonwall.crimsonwebsocket.protocol;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** STOMP frames over WebSocket. */
 public final class StompDecoder implements ProtocolDecoder {
@@ -39,6 +42,9 @@ public final class StompDecoder implements ProtocolDecoder {
                     "MESSAGE",
                     "RECEIPT",
                     "ERROR");
+
+    private static final Pattern CONTENT_LENGTH =
+            Pattern.compile("(?im)^content-length:([0-9]{1,12})\\r?$");
 
     @Override
     public String name() {
@@ -93,12 +99,52 @@ public final class StompDecoder implements ProtocolDecoder {
 
     @Override
     public String encode(String original, String newJsonBody) {
-        String normalized = original == null ? "" : original.replace("\r\n", "\n");
-        int separator = normalized.indexOf("\n\n");
-        if (separator < 0) {
+        if (original == null) {
             return newJsonBody;
         }
-        int bodyStart = separator + 2;
-        return original.substring(0, Math.min(original.length(), bodyStart)) + newJsonBody;
+        int bodyStart = bodyStart(original);
+        if (bodyStart < 0) {
+            return original;
+        }
+        // Replace only the JSON text. Keep the spaces and the NUL end byte around it.
+        String body = original.substring(bodyStart);
+        String json = body.trim();
+        int start = bodyStart + body.indexOf(json);
+        String head = updateContentLength(original.substring(0, start), json, newJsonBody);
+        return head + newJsonBody + original.substring(start + json.length());
+    }
+
+    /** Returns the index after the blank line, or after the command line, or -1. */
+    private static int bodyStart(String frame) {
+        int unix = frame.indexOf("\n\n");
+        int windows = frame.indexOf("\r\n\r\n");
+        if (windows >= 0 && (unix < 0 || windows < unix)) {
+            return windows + 4;
+        }
+        if (unix >= 0) {
+            return unix + 2;
+        }
+        int line = frame.indexOf('\n');
+        return line < 0 ? -1 : line + 1;
+    }
+
+    /** Changes a content-length header by the size change of the body. */
+    private static String updateContentLength(String head, String oldJson, String newJson) {
+        Matcher matcher = CONTENT_LENGTH.matcher(head);
+        if (!matcher.find()) {
+            return head;
+        }
+        long change =
+                (long) newJson.getBytes(StandardCharsets.UTF_8).length
+                        - oldJson.getBytes(StandardCharsets.UTF_8).length;
+        long length;
+        try {
+            length = Long.parseLong(matcher.group(1)) + change;
+        } catch (NumberFormatException e) {
+            return head;
+        }
+        return head.substring(0, matcher.start(1))
+                + Math.max(0L, length)
+                + head.substring(matcher.end(1));
     }
 }

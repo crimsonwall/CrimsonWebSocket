@@ -19,6 +19,7 @@ package com.crimsonwall.crimsonwebsocket.protocol;
 
 import com.crimsonwall.crimsonwebsocket.JsonText;
 import java.util.List;
+import java.util.function.UnaryOperator;
 
 /** Registry of the built-in WebSocket protocol decoders. */
 public final class ProtocolDecoders {
@@ -94,6 +95,35 @@ public final class ProtocolDecoders {
             }
         }
         return null;
+    }
+
+    /**
+     * Edits the JSON body of a payload. The body is the same one that {@link #jsonPayload}
+     * returns. Plain JSON keeps the text around it, such as the SignalR record separator. A
+     * framed protocol keeps its outer frame.
+     *
+     * @param payload original payload
+     * @param edit changes the JSON body, or returns null
+     * @return the changed payload, or null when there is no change
+     */
+    public static String editJson(String payload, UnaryOperator<String> edit) {
+        String body = jsonPayload(payload);
+        if (body == null) {
+            return null;
+        }
+        String changed = edit.apply(body);
+        if (changed == null) {
+            return null;
+        }
+        String trimmed = payload.trim();
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            // The body is the whole text. Do not pass it to an encoder.
+            int start = payload.indexOf(trimmed);
+            return payload.substring(0, start)
+                    + changed
+                    + payload.substring(start + trimmed.length());
+        }
+        return applyJsonBody(payload, changed);
     }
 
     /**

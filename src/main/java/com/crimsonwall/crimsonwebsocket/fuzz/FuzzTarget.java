@@ -102,7 +102,13 @@ public final class FuzzTarget {
     public String apply(String template, String payload) {
         if (mode == Mode.JSON_PATH) {
             try {
-                return JsonPathTool.set(template, expression, payload);
+                // Use the same body that path discovery uses.
+                String edited =
+                        ProtocolDecoders.editJson(
+                                template, body -> JsonPathTool.set(body, expression, payload));
+                return edited != null
+                        ? edited
+                        : JsonPathTool.set(template, expression, payload);
             } catch (IllegalArgumentException directError) {
                 String viaProtocol =
                         ProtocolDecoders.applyJsonPath(

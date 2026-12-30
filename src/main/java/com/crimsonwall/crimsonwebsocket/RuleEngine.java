@@ -408,13 +408,12 @@ public final class RuleEngine {
                 return null;
             }
             try {
-                String body = ProtocolDecoders.jsonPayload(payload);
-                String source = body == null ? payload : body.trim();
-                String mutated = JsonText.set(source, path, encodedValue, true);
-                if (body != null && ProtocolDecoders.isKnownProtocol(payload)) {
-                    return ProtocolDecoders.applyJsonBody(payload, mutated);
+                if (ProtocolDecoders.jsonPayload(payload) == null) {
+                    // A payload without a JSON body stays a parse error.
+                    return JsonText.set(payload, path, encodedValue, true);
                 }
-                return mutated;
+                return ProtocolDecoders.editJson(
+                        payload, body -> JsonText.set(body, path, encodedValue, true));
             } catch (RuntimeException | StackOverflowError e) {
                 return null;
             }
@@ -425,16 +424,7 @@ public final class RuleEngine {
                 return null;
             }
             try {
-                String body = ProtocolDecoders.jsonPayload(payload);
-                String source = body == null ? payload : body.trim();
-                String mutated = JsonText.remove(source, path);
-                if (mutated == null) {
-                    return null;
-                }
-                if (body != null && ProtocolDecoders.isKnownProtocol(payload)) {
-                    return ProtocolDecoders.applyJsonBody(payload, mutated);
-                }
-                return mutated;
+                return ProtocolDecoders.editJson(payload, body -> JsonText.remove(body, path));
             } catch (RuntimeException | StackOverflowError e) {
                 return null;
             }
