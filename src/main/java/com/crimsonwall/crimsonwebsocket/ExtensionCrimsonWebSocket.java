@@ -65,6 +65,12 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
     private final FrameStore store = new FrameStore(5000);
     private final RuleEngine rules = new RuleEngine();
     private final Map<Integer, WebSocketProxy> proxies = new ConcurrentHashMap<>();
+    // Messages that arrived in more than one frame. Weak keys free closed messages.
+    private final java.util.Map<WebSocketMessage, Boolean> fragmented =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    // Messages that ZAP or a user injected. Weak keys free closed messages.
+    private final java.util.Map<WebSocketMessage, Boolean> injected =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private final com.crimsonwall.crimsonwebsocket.scenario.BackgroundScanManager scans =
             new com.crimsonwall.crimsonwebsocket.scenario.BackgroundScanManager();
 
@@ -155,6 +161,8 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
                     @Override
                     public void sessionAboutToChange(Session session) {
                         scans.cancelAll();
+                        // Stop runs that the UI and automation started.
+                        com.crimsonwall.crimsonwebsocket.scenario.ScanControl.cancelEvery();
                         AnalysisFeature current = analysis;
                         if (current != null) {
                             current.onSessionAboutToChange();
@@ -165,6 +173,10 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
 
                     @Override
                     public void sessionScopeChanged(Session session) {
+                        // A target can leave the scope. Stop all runs in Protected mode.
+                        if (isProtectedMode()) {
+                            stopAllRuns();
+                        }
                         CrimsonWebSocketPanel current = panel;
                         if (current != null) {
                             current.refreshSafety();
@@ -173,6 +185,10 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
 
                     @Override
                     public void sessionModeChanged(Control.Mode mode) {
+                        // Safe mode refuses all active traffic.
+                        if (mode == Control.Mode.safe || mode == Control.Mode.protect) {
+                            stopAllRuns();
+                        }
                         CrimsonWebSocketPanel current = panel;
                         if (current != null) {
                             current.refreshSafety();
@@ -184,6 +200,17 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
             panel.restoreState();
         }
         attach();
+    }
+
+    /** Stops every running scan and fuzz run. */
+    private void stopAllRuns() {
+        scans.cancelAll();
+        com.crimsonwall.crimsonwebsocket.scenario.ScanControl.cancelEvery();
+    }
+
+    private static boolean isProtectedMode() {
+        Control control = Control.getSingleton();
+        return control != null && control.getMode() == Control.Mode.protect;
     }
 
     @Override
@@ -286,7 +313,20 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
      */
     void onMessageFrame(
             int channelId, WebSocketMessage message, WebSocketProxy.Initiator initiator) {
-        if (message == null || !store.isCapturing()) {
+        if (message == null) {
+            return;
+        }
+        // ZAP calls this for each fragment. Only the last call holds the full message.
+        if (!message.isFinished()) {
+            fragmented.put(message, Boolean.TRUE);
+            return;
+        }
+        // The observer runs after this call for an injected frame. Tell it to skip the frame.
+        if (initiator != WebSocketProxy.Initiator.PROXY) {
+            injected.put(message, Boolean.TRUE);
+        }
+        boolean isFragmented = fragmented.remove(message) != null;
+        if (!store.isCapturing()) {
             return;
         }
         String direction =
@@ -302,7 +342,10 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
         String forwarded = payload;
         boolean mutated = false;
         // Injected and replayed frames must not pass through the rules a second time.
-        if (payload != null && initiator != WebSocketProxy.Initiator.MANUAL_REQUEST) {
+        // ZAP already forwarded the first fragments, so a change breaks the protocol.
+        if (isFragmented) {
+            error = (error == null ? "" : error + "; ") + "rules:skipped on a fragmented message";
+        } else if (payload != null && initiator != WebSocketProxy.Initiator.MANUAL_REQUEST) {
             try {
                 RuleEngine.Applied applied =
                         rules.apply(payload, channelId, direction, message.getOpcode());
@@ -345,6 +388,21 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
         if (observer != null) {
             observer.accept(record);
         }
+    }
+
+    /**
+     * Tells whether a drop rule must ignore a frame. A fragment, a fragmented message and an
+     * injected frame must not be dropped. They must not use up a rule count.
+     *
+     * @param message frame that the observer received
+     * @return true when the observer must forward the frame
+     */
+    public boolean isDropExempt(WebSocketMessage message) {
+        if (!message.isFinished()) {
+            fragmented.put(message, Boolean.TRUE);
+            return true;
+        }
+        return fragmented.containsKey(message) || injected.containsKey(message);
     }
 
     /** Returns true when a drop rule matches this frame. The observer calls this before forward. */

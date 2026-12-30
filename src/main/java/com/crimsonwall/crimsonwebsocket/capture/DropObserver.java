@@ -40,7 +40,10 @@ public final class DropObserver implements WebSocketObserver {
 
     @Override
     public boolean onMessageFrame(int channelId, WebSocketMessage message) {
-        if (message == null || !extension.getStore().isCapturing()) {
+        // Check the exempt state first. It also records each fragment.
+        if (message == null
+                || extension.isDropExempt(message)
+                || !extension.getStore().isCapturing()) {
             return true;
         }
         String payload = payload(message);
