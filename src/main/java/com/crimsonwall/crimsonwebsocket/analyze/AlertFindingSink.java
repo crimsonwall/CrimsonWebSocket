@@ -190,11 +190,17 @@ public final class AlertFindingSink implements FindingSink {
     }
 
     @Override
-    public synchronized void add(Finding finding) {
-        Finding recorded = record(finding);
+    public void add(Finding finding) {
+        Finding recorded;
+        // Keep the lock only for the record step.
+        synchronized (this) {
+            recorded = record(finding);
+        }
         if (recorded == null) {
             return;
         }
+        // Raise the alert without the lock. ZAP waits for the Swing thread here.
+        // The Swing thread also needs this lock, so a lock here causes a deadlock.
         try {
             alertRaiser.accept(recorded);
         } catch (RuntimeException e) {
@@ -530,10 +536,51 @@ public final class AlertFindingSink implements FindingSink {
             return null;
         }
         try {
-            return resolver.resolve(finding.getChannelId());
+            AlertTarget target = resolver.resolve(finding.getChannelId());
+            // Use the captured handshake only for the endpoint that the test used.
+            if (target == null || !usesCapturedRequest(finding, target.getUri())) {
+                return null;
+            }
+            return target;
         } catch (RuntimeException e) {
             LOGGER.debug("Cannot resolve the handshake of channel {}", finding.getChannelId(), e);
             return null;
+        }
+    }
+
+    /** Returns true when the captured request describes the request of this finding. */
+    private static boolean usesCapturedRequest(Finding finding, String capturedUri) {
+        // A forged Origin request differs from the captured request.
+        if (finding.getCheckId() != null && finding.getCheckId().startsWith("cswsh-")) {
+            return false;
+        }
+        String tested = finding.getUri();
+        if (tested == null || tested.isBlank()) {
+            return true;
+        }
+        return endpoint(tested).equals(endpoint(capturedUri));
+    }
+
+    /** Returns the scheme, host, port and path of a URI in one comparable form. */
+    private static String endpoint(String text) {
+        try {
+            URI uri = URI.create(toHttpUri(text));
+            String scheme = String.valueOf(uri.getScheme()).toLowerCase(java.util.Locale.ROOT);
+            int port = uri.getPort();
+            if (port == -1) {
+                port = "https".equals(scheme) ? 443 : 80;
+            }
+            String path = uri.getRawPath() == null || uri.getRawPath().isEmpty()
+                    ? "/"
+                    : uri.getRawPath();
+            return scheme
+                    + "://"
+                    + String.valueOf(uri.getHost()).toLowerCase(java.util.Locale.ROOT)
+                    + ":"
+                    + port
+                    + path;
+        } catch (RuntimeException e) {
+            return String.valueOf(text);
         }
     }
 
