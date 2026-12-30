@@ -2,8 +2,8 @@
 
 A ZAP add-on for **protocol-agnostic WebSocket testing**. It captures every frame in both
 directions, applies data-driven mutation rules, and injects or replays frames into a live
-channel. It is the capture and mutation layer described in `crimsonwebsocket.md`; the target
-profile and scenario driver live beside it and are not tied to any one service.
+channel. It is the capture and mutation layer; the target profile and scenario driver live beside
+it and are not tied to any one service.
 
 The add-on does not assume JSON, a particular frame type, an identifier name or an
 authentication scheme. Match rules use direction, opcode, channel, regular expression or a
