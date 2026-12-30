@@ -1,0 +1,49 @@
+{
+  "name": "crimson-sample-erp",
+  "checks": [
+    {
+      "id": "writer-token-exposed",
+      "kind": "regexFrame",
+      "params": { "pattern": "(?i)writertoken", "severity": "HIGH", "title": "Writer token text in a frame" }
+    },
+    {
+      "id": "queue-shared",
+      "kind": "jsonUniquePerChannel",
+      "params": { "where": "type=opened", "paths": "queues.p2u,queues.u2p" }
+    },
+    {
+      "id": "queue-supplied",
+      "kind": "jsonReplyReuse",
+      "params": {
+        "requestWhere": "type=open",
+        "requestPaths": "queues.p2u,queues.u2p,queue,p2u,u2p",
+        "replyWhere": "type=opened",
+        "replyPaths": "queues.p2u,queues.u2p"
+      }
+    },
+    {
+      "id": "view-model-shared",
+      "kind": "jsonUniquePerChannel",
+      "params": { "where": "type=erp,frame.type=vmSetMsg", "paths": "frame.viewModelId" }
+    },
+    {
+      "id": "open-binding",
+      "kind": "jsonReplyMismatch",
+      "params": {
+        "requestWhere": "type=open",
+        "replyWhere": "type=opened",
+        "fields": "program,company,operator"
+      }
+    },
+    {
+      "id": "program-shape",
+      "kind": "jsonShapeAccepted",
+      "params": {
+        "requestWhere": "type=open",
+        "path": "program",
+        "pattern": "^[A-Za-z0-9]{6}$",
+        "refuseWhere": "type=error"
+      }
+    }
+  ]
+}

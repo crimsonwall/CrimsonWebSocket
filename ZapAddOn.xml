@@ -1,0 +1,34 @@
+<zapaddon>
+    <name>CrimsonWebSocket</name>
+    <version>0.5.1</version>
+    <status>alpha</status>
+    <description>Protocol-agnostic WebSocket frame capture, mutation, injection and replay for ZAP.</description>
+    <author>Renico Koen / CrimsonWall</author>
+    <url>https://github.com/crimsonwall/crimsonwebsocket</url>
+    <extensions>
+        <extension>com.crimsonwall.crimsonwebsocket.ExtensionCrimsonWebSocket</extension>
+        <extension v="1">
+            <classname>com.crimsonwall.crimsonwebsocket.af.ExtensionCrimsonWebSocketAutomation</classname>
+            <classnames>
+                <allowed>com.crimsonwall.crimsonwebsocket.af</allowed>
+            </classnames>
+            <dependencies>
+                <addons>
+                    <addon>
+                        <id>automation</id>
+                        <version>&gt;= 0.62.0</version>
+                    </addon>
+                </addons>
+            </dependencies>
+        </extension>
+    </extensions>
+    <dependencies>
+        <addons>
+            <addon>
+                <id>websocket</id>
+                <version>&gt;= 38</version>
+            </addon>
+        </addons>
+    </dependencies>
+    <not-before-version>2.17.0</not-before-version>
+</zapaddon>

@@ -1,0 +1,139 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<title>CrimsonWebSocket Help</title>
+</head>
+<body>
+<h1>CrimsonWebSocket</h1>
+
+<h2>Overview</h2>
+<p>CrimsonWebSocket is a ZAP add-on for protocol-agnostic WebSocket testing. It captures every frame in both directions, changes frames in flight with data-driven rules, and sends frames into a live channel. It also checks the captured traffic for OWASP weaknesses, runs active tests on the handshake, and fuzzes one field of a frame.</p>
+<p>The core code does not assume one protocol. Test data, such as payloads and checks, comes from a JSON <em>profile</em>. The bundled profile is <code>owasp-default</code>.</p>
+<p>The add-on needs the WebSockets add-on (version 38 or later).</p>
+
+<h2>The tabs</h2>
+<p>The add-on adds one status panel named <strong>CrimsonWebSocket</strong>. A shared toolbar selects the channel and profile, shows the ZAP mode/safety state, and runs <em>Scan channel</em> for an automatic workflow: it groups captured client frames by shape, finds scalar insertion points, replays the active profile payload sets and runs the selected active checks. The channel selection is shared across the toolbar, Composer, Fuzzer and Active Tests, refreshes automatically when channels appear, and the selected channel, profile and tab are remembered between ZAP restarts.</p>
+<table border="1" cellpadding="4">
+<tr><th>Tab</th><th>Use</th></tr>
+<tr><td><strong>Frames</strong></td><td>Lists the captured frames with time, type and preview. Filter by payload, channel, direction, type, opcode or error; pause or follow the newest frame. Select a frame to see the original payload, the forwarded payload and a diff. Right-click a row to send it to Composer, Fuzzer or Active Tests, or copy the payload/sent payload.</td></tr>
+<tr><td><strong>Checks</strong></td><td>Runs the checks of the loaded profile on the captured frames. The upper table has one row for each check. The lower table lists the findings of the selected check. Select a finding to see its frame. Use <em>Load profile...</em> to load another profile. Use <em>Export...</em> to write all stored findings to a CSV or JSON file. The <em>Passive scan</em> box turns the automatic checks of new frames on or off.</td></tr>
+<tr><td><strong>Findings</strong></td><td>One list for passive, active, fuzz and check findings. Grouped equal issues show a count. Filter by text or severity, select a finding for full details and to jump to its frame, right-click for Open frame, Copy evidence, Replay frame, Fuzz this frame or Send to Active Tests, export the visible findings as CSV, JSON, SARIF or JUnit XML, or clear findings. Refreshing keeps the selected row.</td></tr>
+<tr><td><strong>Rules</strong></td><td>Shows a summary list of rules and an action-aware editor form. Actions include setJson, removeJson, regexReplace, prefix, append and drop. Update the form, use Templates for common rules, Preview on newest frame, and Apply to save and persist the list; rules survive ZAP restarts. Unsaved changes are marked and guarded.</td></tr>
+<tr><td><strong>Composer</strong></td><td>Builds one frame, text or binary, and sends it into a channel or over a fresh temporary session with a reply pane. It has a channel list, pretty JSON, a history pane, Ctrl+Enter send and replay by id.</td></tr>
+<tr><td><strong>Fuzzer</strong></td><td>Changes one field of a template frame with each payload of a set. Pick a JSON target from the template, choose a payload set with its payload count and safe/destructive badge, add ordered setup frames, an OAST callback URL, or a destructively gated set. The Structural mutations box also runs type confusion, field removal, null replacement, unknown-field insertion and duplicate-key mutations. It shows readable verdicts and all signals, supports Stop and an “Only interesting” filter, correlates replies by protocol id, skips notifications, and supports Socket.IO, SignalR, GraphQL-WS, STOMP and JSON-RPC frames.</td></tr>
+<tr><td><strong>Active Tests</strong></td><td>Runs the handshake matrix, transport check, two-user authorization replay, optional multi-role matrix, logout session-life test and gated destructive tests on a channel. Results are separated into Findings, Handshake tests and Authorization replay tabs. Destructive tests ask for confirmation showing the target and limits.</td></tr>
+</table>
+
+<h3>Send a message from the WebSockets tab</h3>
+<p>Right-click a message in the ZAP <strong>WebSockets</strong> tab. The menu has three items.</p>
+<ul>
+<li><strong>Send to CW Composer</strong> puts the channel and the payload in the Composer.</li>
+<li><strong>Send to CW Fuzzer</strong> uses the payload as the template and the channel URL as the target.</li>
+<li><strong>Send to CW Active Tests</strong> selects the channel. The tab builds the baseline handshake from the captured upgrade request.</li>
+</ul>
+
+<h2>Passive checks</h2>
+<p>A profile lists checks. Each check has an id, a kind and parameters. The add-on has these kinds.</p>
+<table border="1" cellpadding="4">
+<tr><th>Kind</th><th>What it finds</th></tr>
+<tr><td><code>transport</code></td><td>A channel that uses <code>ws://</code> and not <code>wss://</code>.</td></tr>
+<tr><td><code>regexFrame</code></td><td>A frame that matches a regular expression. Use it for secrets in a frame. Parameters: <code>pattern</code>, <code>direction</code>, <code>severity</code>, <code>title</code>.</td></tr>
+<tr><td><code>echoSecret</code></td><td>A secret that the client sent and the server sent back.</td></tr>
+<tr><td><code>largeFrame</code></td><td>A frame that is very large, unreadable or malformed JSON. Parameter: <code>maxLength</code>.</td></tr>
+<tr><td><code>jsonUniquePerChannel</code>, <code>jsonReplyMismatch</code>, <code>jsonReplyReuse</code>, <code>jsonShapeAccepted</code></td><td>Profile-driven JSON checks. JSON bodies inside Socket.IO, SignalR, GraphQL-WS, STOMP and JSON-RPC frames are decoded automatically.</td></tr>
+</table>
+<p>The JSON checks add more kinds for JSON frames. A finding becomes a ZAP alert. The plugin ids are in the range 60200 to 60299. Equal findings raise one alert.</p>
+<h3>Passive scan</h3>
+<p>The passive scan is on at start. It runs the frame content checks (<code>regexFrame</code>, <code>echoSecret</code> and <code>largeFrame</code>) on each new frame, with the checks of the loaded profile. It does not run the <code>transport</code> check, because that check reads the channel URL. Use the <em>Passive scan</em> box on the Checks tab to turn it off. When it is off, no automatic finding is raised. You can still use <em>Run checks</em>.</p>
+
+<h2>Active tests</h2>
+<p>Active tests open their own WebSocket connections. They send traffic to the target.</p>
+<ul>
+<li><strong>CSWSH and handshake matrix</strong>: a forged Origin, no Origin, no credentials and a downgraded scheme.</li>
+<li><strong>Transport check</strong>: a fresh connection that tests the TLS requirement.</li>
+<li><strong>Authorization replay</strong>: replays captured client frames as the original user and as another user, compares replies, changes id-like values by default, skips write frames unless write consent is ticked, masks credentials and marks each frame Enforced, Bypassed, Unclear or Skipped. Use a test credential only.</li>
+<li><strong>Session life after logout</strong>: opens a socket, sends the logout HTTP request, sends a harmless probe and reports if data still comes back.</li>
+<li><strong>Destructive tests</strong>: flood, oversized frame and socket exhaustion with a separate explicit consent checkbox.</li>
+<li><strong>Fuzzing</strong>: payload sets from the profile, with setup frames, extracted variables (${name}), OAST callback placeholders (${OAST}), response signals for reflection, errors, close, no reply, confirmed timing and structural changes. Interesting signals become findings and alerts.</li>
+</ul>
+<h3>Baseline handshake</h3>
+<p>Select a captured channel in the Active Tests tab. The add-on reads the upgrade request that ZAP stored for the channel. It uses the real Origin, Cookie and token headers (<code>Authorization</code> and headers with a name such as token, auth, session or csrf). You do not type the headers. The manual fields stay as an override. A filled field replaces the captured value. When you select no channel, or the handshake is not available, the manual fields build the baseline. If the target host, port or scheme changes, the add-on drops the captured credentials and Origin. Tick <em>Allow self-signed TLS certificates</em> only for lab targets.</p>
+
+<h2>The consent gate</h2>
+<p>A destructive test can harm a live target. Examples are a frame flood, an oversized frame and socket exhaustion. These tests run only with explicit consent. The gate is closed by default. In the Fuzzer, tick <em>Allow destructive sets (oversized)</em>. In the API, set <code>destructiveConsent</code> to <code>true</code> for the <code>destructiveTest</code> action. Do not give consent on a system that you do not own or have no permission to test.</p>
+
+<h2>Profiles</h2>
+<p>A profile is a JSON object. It holds payload sets, check definitions and oracle settings. See <code>docs/profile-schema.md</code> in the source tree for the full schema.</p>
+<table border="1" cellpadding="4">
+<tr><th>Field</th><th>Type</th><th>Required</th><th>Meaning</th></tr>
+<tr><td><code>name</code></td><td>string</td><td>yes</td><td>Profile name. Must not be blank.</td></tr>
+<tr><td><code>schemaVersion</code></td><td>number</td><td>no</td><td>Schema version; currently 1.</td></tr>
+<tr><td><code>include</code> / <code>includes</code></td><td>string or array</td><td>no</td><td>Other profile names or files beside the profile. Unknown fields and unknown check parameters are rejected with all errors listed.</td></tr>
+<tr><td><code>payloadSets</code></td><td>object</td><td>no</td><td>Payload sets by name. Each value is a string array. Example names: <code>sqli</code>, <code>xss</code>, <code>command</code>, <code>path</code>, <code>oversized</code>, <code>typeConfusion</code>.</td></tr>
+<tr><td><code>checks</code></td><td>array</td><td>no</td><td>Check definitions. Each has <code>id</code>, <code>kind</code> and <code>params</code> (string keys and string values).</td></tr>
+<tr><td><code>oracle</code></td><td>object</td><td>no</td><td><code>errorStrings</code> (strings that mark a server error) and <code>timingThresholdMs</code>.</td></tr>
+</table>
+<pre>
+{
+  "name": "crimson-example",
+  "payloadSets": { "sqli": ["' OR '1'='1"] },
+  "checks": [
+    { "id": "cleartext-transport", "kind": "transport", "params": { "requireTls": "true" } }
+  ],
+  "oracle": { "errorStrings": ["SQLException"], "timingThresholdMs": 1000 }
+}
+</pre>
+<p>Keep target-specific values in a separate profile. Do not put them in the add-on. Use the prefix <code>CW-</code> for test values.</p>
+<p>The <code>loadProfile</code> and <code>profilePath</code> API parameters read a file only from the directory <code>&lt;ZAP home&gt;/crimsonwebsocket/profiles/</code>. A path with <code>..</code> or an absolute path outside this directory is refused. The <em>Load profile...</em> button of the Checks tab can read any file that you choose.</p>
+
+<h2>API</h2>
+<p>The prefix is <code>crimsonwebsocket</code>. All calls are under <code>/JSON/crimsonwebsocket/</code>.</p>
+<h3>Capture and mutation</h3>
+<table border="1" cellpadding="4">
+<tr><th>Name</th><th>Type</th><th>Use</th></tr>
+<tr><td><code>channels</code>, <code>frames</code>, <code>frame</code>, <code>state</code>, <code>rules</code></td><td>view</td><td>Read channels, frames, the capture state and the rules.</td></tr>
+<tr><td><code>inject</code>, <code>replay</code></td><td>action</td><td>Send a frame, or send a captured frame again.</td></tr>
+<tr><td><code>setRules</code>, <code>clearRules</code>, <code>clearFrames</code>, <code>start</code>, <code>stop</code></td><td>action</td><td>Control the rules and the capture.</td></tr>
+</table>
+<h3>Analysis</h3>
+<table border="1" cellpadding="4">
+<tr><th>Name</th><th>Type</th><th>Use</th></tr>
+<tr><td><code>checks</code></td><td>view</td><td>Run the profile checks and report results. This view does not raise alerts.</td></tr>
+<tr><td><code>findings</code></td><td>view</td><td>List findings with description, CWE, WASC, count, attack, URI, solution and reference.</td></tr>
+<tr><td><code>profiles</code></td><td>view</td><td>List available bundled and user profile names.</td></tr>
+<tr><td><code>schemas</code></td><td>view</td><td>Infer message shapes, field types, required/optional fields and direction counts from captured JSON or protocol-framed frames. Optional <code>channelId</code> limits the channel. Captured values are not included.</td></tr>
+<tr><td><code>runChecks</code></td><td>action</td><td>Run the profile checks. Optional <code>raise=true</code> raises alerts.</td></tr>
+<tr><td><code>clearFindings</code></td><td>action</td><td>Clear findings and stored finding rows.</td></tr>
+<tr><td><code>exportFindings</code></td><td>action</td><td>Return stored findings as <code>csv</code>, <code>json</code>, <code>sarif</code> or <code>junit</code> using the <code>format</code> parameter.</td></tr>
+<tr><td><code>loadProfile</code></td><td>action</td><td>Give one of <code>resource</code> (a bundled profile) or <code>path</code> (a file in the profile directory).</td></tr>
+</table>
+<h3>Active tests</h3>
+<table border="1" cellpadding="4">
+<tr><th>Name</th><th>Type</th><th>Use</th></tr>
+<tr><td><code>activeTest</code></td><td>action</td><td>Run the handshake matrix, the transport check and the authorization replay.</td></tr>
+<tr><td><code>fuzz</code></td><td>action</td><td>Run one payload set on one field. Needs <code>template</code>, <code>targetMode</code>, <code>targetExpression</code> and <code>payloadSet</code>.</td></tr>
+<tr><td><code>runScenario</code></td><td>action</td><td>Run a full scenario.</td></tr>
+<tr><td><code>destructiveTest</code></td><td>action</td><td>Run a bounded flood, oversized frame or exhaustion test. Needs <code>type</code> and <code>destructiveConsent=true</code>.</td></tr>
+<tr><td><code>scanChannel</code></td><td>action</td><td>Automatic scan of a captured channel with no template or path.</td></tr>
+<tr><td><code>startScan</code>, <code>scanStatus</code>, <code>pauseScan</code>, <code>resumeScan</code>, <code>stopScan</code>, <code>cancelAllScans</code></td><td>action</td><td>Run a scenario in the background and manage it by <code>scanId</code>.</td></tr>
+<tr><td><code>scans</code></td><td>view</td><td>List managed background scans with status, findings count and coverage.</td></tr>
+<tr><td><code>scanResult</code></td><td>view</td><td>Return the full result of a completed background scan by <code>scanId</code>.</td></tr>
+<tr><td><code>logoutTest</code></td><td>action</td><td>Open a socket, send the logout request and check if the socket still returns data.</td></tr>
+</table>
+<p>Automation parameters include <code>urlRegex</code>, <code>insecureTls</code>, <code>changeIds</code>, <code>allowWriteReplay</code>, <code>setupFrames</code>, <code>oastCallback</code>, <code>roleCredentials</code>, <code>exportFile</code> and <code>exportFormat</code>. When <code>channelId</code> is absent, <code>urlRegex</code> runs the scenario on every matching captured channel. <code>exportFile</code> writes combined findings as CSV, JSON, SARIF or JUnit XML. Scenario results include coverage counts for channels, frames, checks, payloads, findings and warnings. The job adds default alert tests that fail a plan when a known CrimsonWebSocket alert is present.</p>
+<p>Active sessions match replies to requests by protocol correlation id. JSON-RPC, GraphQL-WS, SignalR, Socket.IO and STOMP ids are supported, as are common plain JSON <code>id</code>, <code>requestId</code> and <code>correlationId</code> fields. Notifications and replies for other ids are skipped and kept as unsolicited events. Plain replies without an id are still accepted.</p>
+<p>Inside ZAP, active tests open connections through ZAP's native WebSocket client stack, so the ZAP proxy, TLS/PKI, mode and scope settings apply and test traffic appears in ZAP history. The logout request uses ZAP's <code>HttpSender</code>. Explicit <code>insecureTls=true</code> lab tests and the built-in unit tests use the raw client.</p>
+<p>When the WebSocket add-on exposes its passive scanner manager, CrimsonWebSocket registers a native WebSocket passive scanner so its profile payload checks run on ZAP's WebSocket passive scan thread and raise native WebSocket alerts. If the manager is unavailable, the add-on's own passive worker is used. The optional Fuzzer add-on adds a <em>CrimsonWebSocket mutation</em> processor to ZAP's WebSocket Fuzzer for structural JSON/protocol mutations.</p>
+<p>Scenario and fuzz options accept <code>mutationFuzzing=true</code> to run structural mutations on the template without a payload set. Automation plans accept the same <code>mutationFuzzing</code> parameter.</p>
+<p>These actions take an optional <code>channelId</code>. With a channel id, the add-on builds the baseline from the captured handshake of that channel. The parameters <code>uri</code>, <code>origin</code>, <code>credentialHeader</code> and <code>credentialValue</code> are optional. They replace the captured values. Without a channel id, <code>uri</code> is needed. Other parameters: <code>foreignCredentialValue</code>, <code>roleCredentials</code> (JSON array of <code>{name,header,value}</code> roles), <code>runCswsh</code>, <code>runTransport</code>, <code>runAuthReplay</code>, <code>sensitiveDataExpected</code>, <code>profilePath</code>, <code>destructiveConsent</code>, <code>insecureTls</code> and <code>replyTimeoutMs</code>.</p>
+<p>The <code>inject</code> action takes <code>message</code> for text or <code>payloadBase64</code> for raw bytes. The <code>frames</code> view returns the newest frames when <code>since</code> is absent.</p>
+
+<h2>Limits</h2>
+<ul>
+<li>The sender listener cannot drop a frame; drop rules run in a ZAP WebSocket observer and skip forwarding.</li>
+<li>Injection needs a stored proxy for the channel. A channel that was open before the add-on loaded may need to be opened again.</li>
+<li>The listener sees frames after the proxy joined the fragments. Fragmentation and compression are not visible.</li>
+</ul>
+</body>
+</html>
