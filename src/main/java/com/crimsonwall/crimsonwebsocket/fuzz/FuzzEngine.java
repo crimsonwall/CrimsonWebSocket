@@ -24,6 +24,7 @@ import com.crimsonwall.crimsonwebsocket.scenario.ScanControl;
 import com.crimsonwall.crimsonwebsocket.scenario.SetupMacro;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.function.Consumer;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -69,6 +70,13 @@ public final class FuzzEngine {
     private final ScanControl scanControl;
     private volatile int lastSkipped;
     private volatile List<String> lastWarnings = List.of();
+
+    private Consumer<FuzzResult> resultListener = result -> {};
+
+    /** Sets a listener that gets each result as soon as it is ready. */
+    public void setResultListener(Consumer<FuzzResult> listener) {
+        this.resultListener = listener == null ? result -> {} : listener;
+    }
 
     /**
      * Creates a fuzz engine.
@@ -307,6 +315,7 @@ public final class FuzzEngine {
                                 reply.getText(),
                                 reply.getElapsedMs(),
                                 baseline.median.getText()));
+                resultListener.accept(results.get(results.size() - 1));
                 index++;
                 if (needsReconnect && index < payloads.size()) {
                     current.close();

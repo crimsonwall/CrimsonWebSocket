@@ -315,7 +315,7 @@ public final class HandshakeCapture {
     }
 
     /** Returns true when two URIs use the same scheme, host and effective port. */
-    static boolean sameEndpoint(URI first, URI second) {
+    public static boolean sameEndpoint(URI first, URI second) {
         if (first == null || second == null) {
             return false;
         }

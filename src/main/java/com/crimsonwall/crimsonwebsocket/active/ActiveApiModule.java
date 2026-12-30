@@ -383,7 +383,7 @@ public final class ActiveApiModule implements ApiModule {
                         .runCswsh(params.optBoolean(PARAM_RUN_CSWSH, true))
                         .runTransport(params.optBoolean(PARAM_RUN_TRANSPORT, true))
                         .runAuthReplay(params.optBoolean(PARAM_RUN_AUTH_REPLAY, true))
-                        .frames(framesForChannel(channelId))
+                        .frames(framesForChannel(channelId, context))
                         .build();
         ScenarioResult result =
                 new ScenarioRunner(client(params), extension.getFindingSink())
@@ -446,7 +446,7 @@ public final class ActiveApiModule implements ApiModule {
                         .runCswsh(params.optBoolean(PARAM_RUN_CSWSH, true))
                         .runTransport(params.optBoolean(PARAM_RUN_TRANSPORT, true))
                         .runAuthReplay(params.optBoolean(PARAM_RUN_AUTH_REPLAY, true))
-                        .frames(framesForChannel(channelId))
+                        .frames(framesForChannel(channelId, context))
                         .build();
         ScenarioResult result =
                 com.crimsonwall.crimsonwebsocket.scenario.AutoScanner.scan(
@@ -454,7 +454,7 @@ public final class ActiveApiModule implements ApiModule {
                         context,
                         channelId,
                         profile,
-                        framesForChannel(channelId),
+                        framesForChannel(channelId, context),
                         options,
                         extension.getFindingSink());
         return toResponse(ACTION_SCAN_CHANNEL, result);
@@ -522,7 +522,7 @@ public final class ActiveApiModule implements ApiModule {
                 builder.addPayloadSet(payloadSet);
             }
         }
-        builder.frames(framesForChannel(channelId));
+        builder.frames(framesForChannel(channelId, context));
         return new ScenarioRequest(context, channelId, profile, builder.build());
     }
 
@@ -650,18 +650,23 @@ public final class ActiveApiModule implements ApiModule {
 
     private ApiResponse handleLogoutTest(JSONObject params) throws ApiException {
         HandshakeContext context = buildContext(params);
-        new SafetyGate().check(context);
         int channelId = params.optInt(PARAM_CHANNEL_ID, -1);
         Duration timeout = replyTimeout(params);
         ActiveWsClient active = client(params);
-        java.util.Optional<Finding> finding =
-                new SessionLifeChecker(active, timeout)
-                        .check(
-                                context,
-                                channelId,
-                                params.optString(PARAM_LOGOUT_URL, ""),
-                                params.optString(PARAM_LOGOUT_METHOD, "GET"),
-                                params.optString(PARAM_PROBE_FRAME, ""));
+        java.util.Optional<Finding> finding;
+        try {
+            new SafetyGate().check(context);
+            finding =
+                    new SessionLifeChecker(active, timeout)
+                            .check(
+                                    context,
+                                    channelId,
+                                    params.optString(PARAM_LOGOUT_URL, ""),
+                                    params.optString(PARAM_LOGOUT_METHOD, "GET"),
+                                    params.optString(PARAM_PROBE_FRAME, ""));
+        } catch (IllegalStateException e) {
+            throw new ApiException(ApiException.Type.ILLEGAL_PARAMETER, e.getMessage(), e);
+        }
         finding.ifPresent(extension.getFindingSink()::add);
         Map<String, String> fields = new LinkedHashMap<>();
         fields.put("found", String.valueOf(finding.isPresent()));
@@ -706,7 +711,7 @@ public final class ActiveApiModule implements ApiModule {
             }
         }
         builder.consentGate(new ConsentGate(params.optBoolean(PARAM_DESTRUCTIVE_CONSENT, false)));
-        builder.changeIds(params.optBoolean(PARAM_CHANGE_IDS, true));
+        builder.changeIds(params.optBoolean(PARAM_CHANGE_IDS, false));
         builder.allowWriteReplay(params.optBoolean(PARAM_ALLOW_WRITE_REPLAY, false));
         builder.mutationFuzzing(params.optBoolean(PARAM_MUTATION_FUZZING, false));
         if (params.has(PARAM_SETUP_FRAMES)) {
@@ -817,8 +822,13 @@ public final class ActiveApiModule implements ApiModule {
         }
     }
 
-    private List<com.crimsonwall.crimsonwebsocket.FrameRecord> framesForChannel(int channelId) {
-        if (channelId < 0) {
+    /** Returns the channel frames only when the test target is the channel endpoint. */
+    private List<com.crimsonwall.crimsonwebsocket.FrameRecord> framesForChannel(
+            int channelId, HandshakeContext target) {
+        if (channelId < 0
+                || !HandshakeCapture.forChannel(extension, channelId)
+                        .map(c -> HandshakeCapture.sameEndpoint(c.getUri(), target.getUri()))
+                        .orElse(false)) {
             return List.of();
         }
         return extension

@@ -140,7 +140,8 @@ public final class RestrictedFuzzerAdapter {
                         case "getFuzzerMessageProcessorType":
                             return processorInterface;
                         case "getFuzzerMessageProcessorUIType":
-                            return uiInterface;
+                            // The fuzzer compares this with the class of the UI object.
+                            return createUiProxy(null).getClass();
                         case "getName":
                             return new CrimsonFuzzerMessageProcessorUIHandler().getName();
                         case "createPanel":

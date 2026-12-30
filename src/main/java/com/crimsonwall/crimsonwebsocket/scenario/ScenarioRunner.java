@@ -17,6 +17,7 @@
  */
 package com.crimsonwall.crimsonwebsocket.scenario;
 
+import com.crimsonwall.crimsonwebsocket.JsonText;
 import com.crimsonwall.crimsonwebsocket.active.ActiveWsClient;
 import com.crimsonwall.crimsonwebsocket.active.AuthorizationReplayResult;
 import com.crimsonwall.crimsonwebsocket.active.AuthReplayChecker;
@@ -43,6 +44,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Consumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -85,8 +87,25 @@ public final class ScenarioRunner {
         long startedAt = System.currentTimeMillis();
         // Refuse attacks in Safe mode and out-of-scope targets in Protected mode before any I/O.
         new SafetyGate().check(baseline);
-        checkpoint(options);
+        // Each run has a control, so a mode or session change can stop it.
+        ScanControl stop =
+                options.getScanControl() != null ? options.getScanControl() : new ScanControl();
+        stop.checkpoint();
         List<Finding> findings = new ArrayList<>();
+        // Send each finding to the sink at once. A stop or a failure then keeps it.
+        Consumer<Finding> publish =
+                finding -> {
+                    Finding withTarget =
+                            finding.getUri() == null && baseline.getUri() != null
+                                    ? finding.withTarget(
+                                            baseline.getUri().toString(),
+                                            baseline.getHeaders(),
+                                            baseline.getOrigin())
+                                    : finding;
+                    Finding masked = SecretMask.maskFinding(withTarget);
+                    findings.add(masked);
+                    sink.add(masked);
+                };
         List<String> warnings = new ArrayList<>();
         List<HandshakeMatrixRow> matrixRows = new ArrayList<>();
         List<AuthorizationReplayResult> authReplayResults = new ArrayList<>();
@@ -112,7 +131,7 @@ public final class ScenarioRunner {
             matrixRows.addAll(rows);
             for (HandshakeMatrixRow row : rows) {
                 if (row.getFinding() != null) {
-                    findings.add(row.getFinding());
+                    publish.accept(row.getFinding());
                 }
             }
         }
@@ -120,13 +139,13 @@ public final class ScenarioRunner {
             control.close();
             control = null;
         }
-        checkpoint(options);
+        stop.checkpoint();
         if (options.isRunTransport()) {
             new TransportChecker(client)
                     .check(baseline, channelId, options.isSensitiveDataExpected())
-                    .ifPresent(findings::add);
+                    .ifPresent(publish);
         }
-        checkpoint(options);
+        stop.checkpoint();
         if (options.isRunAuthReplay()) {
             if (!baselineAccepted) {
                 warnings.add("Authorization replay skipped: the baseline handshake failed.");
@@ -141,6 +160,7 @@ public final class ScenarioRunner {
                                             options.getReplyTimeout(),
                                             options.isChangeIds(),
                                             options.isAllowWriteReplay())
+                                    .withCheckpoint(stop::checkpoint)
                                     .checkForeignDetailed(
                                             baseline,
                                             channelId,
@@ -148,7 +168,7 @@ public final class ScenarioRunner {
                                             foreign,
                                             options.getFrames());
                     authReplayResults.addAll(report.getResults());
-                    report.getFinding().ifPresent(findings::add);
+                    report.getFinding().ifPresent(publish);
                     warnings.addAll(report.getWarnings());
                 }
                 if (hasRoles) {
@@ -158,37 +178,29 @@ public final class ScenarioRunner {
                                             options.getReplyTimeout(),
                                             options.isChangeIds(),
                                             options.isAllowWriteReplay())
+                                    .withCheckpoint(stop::checkpoint)
                                     .run(
                                             baseline,
                                             channelId,
                                             options.getRoleCredentials(),
                                             options.getFrames());
                     authReplayResults.addAll(report.getResults());
-                    findings.addAll(report.getFindings());
+                    report.getFindings().forEach(publish);
                     warnings.addAll(report.getWarnings());
                 }
             }
         }
 
-        checkpoint(options);
-        FuzzRunResults fuzzRun = runFuzzSets(baseline, profile, options, warnings);
+        stop.checkpoint();
+        FuzzRunResults fuzzRun =
+                runFuzzSets(
+                        baseline,
+                        profile,
+                        options,
+                        warnings,
+                        stop,
+                        result -> fuzzFindings(List.of(result), channelId).forEach(publish));
         List<FuzzResult> fuzzResults = fuzzRun.results;
-        findings.addAll(fuzzFindings(fuzzResults, channelId));
-
-        List<Finding> decorated = new ArrayList<>();
-        for (Finding finding : findings) {
-            Finding withTarget =
-                    finding.getUri() == null && baseline != null && baseline.getUri() != null
-                            ? finding.withTarget(
-                                    baseline.getUri().toString(),
-                                    baseline.getHeaders(),
-                                    baseline.getOrigin())
-                            : finding;
-            decorated.add(SecretMask.maskFinding(withTarget));
-        }
-        for (Finding finding : decorated) {
-            sink.add(finding);
-        }
         ScanCoverage coverage = buildCoverage(
                 startedAt,
                 channelId,
@@ -200,7 +212,7 @@ public final class ScenarioRunner {
                 matrixRows.size(),
                 authReplayResults.size());
         return new ScenarioResult(
-                decorated,
+                findings,
                 fuzzResults,
                 warnings,
                 matrixRows,
@@ -281,7 +293,9 @@ public final class ScenarioRunner {
             HandshakeContext baseline,
             Profile profile,
             ScenarioOptions options,
-            List<String> warnings) {
+            List<String> warnings,
+            ScanControl control,
+            Consumer<FuzzResult> onResult) {
         FuzzRunResults out = new FuzzRunResults();
         if (options.getFuzzTemplate() == null) {
             return out;
@@ -295,7 +309,8 @@ public final class ScenarioRunner {
                             options.getReplyTimeout(),
                             options.getSetupMacro(),
                             options.getOastCallback(),
-                            options.getScanControl());
+                            control);
+            engine.setResultListener(onResult);
             for (String setName : options.getPayloadSets()) {
                 try {
                     out.results.addAll(
@@ -332,7 +347,8 @@ public final class ScenarioRunner {
                             profile,
                             options.getReplyTimeout(),
                             options.getSetupMacro(),
-                            options.getScanControl());
+                            control);
+            mutationEngine.setResultListener(onResult);
             try {
                 out.results.addAll(
                         mutationEngine.runWithFactory(
@@ -373,7 +389,8 @@ public final class ScenarioRunner {
                 int wasc;
                 switch (verdict) {
                     case REFLECTED:
-                        severity = Severity.MEDIUM;
+                        // A JSON echo is not proof of script injection.
+                        severity = isJson(result.getReplyText()) ? Severity.LOW : Severity.MEDIUM;
                         cwe = 79;
                         wasc = 8;
                         break;
@@ -407,7 +424,10 @@ public final class ScenarioRunner {
                         "payload=" + clip(result.getPayload()) + " reply=" + clip(result.getReplyText());
                 findings.add(
                         Finding.builder(checkId, severity)
-                                .confidence(Confidence.MEDIUM)
+                                .confidence(
+                                        severity == Severity.LOW && verdict == FuzzVerdict.REFLECTED
+                                                ? Confidence.LOW
+                                                : Confidence.MEDIUM)
                                 .title("Fuzz verdict " + verdict.name() + " for payload")
                                 .description(
                                         "The response oracle returned "
@@ -425,9 +445,15 @@ public final class ScenarioRunner {
         return findings;
     }
 
-    private static void checkpoint(ScenarioOptions options) {
-        if (options.getScanControl() != null) {
-            options.getScanControl().checkpoint();
+    private static boolean isJson(String text) {
+        if (text == null) {
+            return false;
+        }
+        try {
+            JsonText.parse(text.replace("\u001e", "").trim());
+            return true;
+        } catch (RuntimeException | StackOverflowError e) {
+            return false;
         }
     }
 

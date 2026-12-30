@@ -18,6 +18,7 @@
 package com.crimsonwall.crimsonwebsocket.scenario;
 
 import com.crimsonwall.crimsonwebsocket.FrameRecord;
+import com.crimsonwall.crimsonwebsocket.active.AuthReplayChecker;
 import com.crimsonwall.crimsonwebsocket.JsonText;
 import com.crimsonwall.crimsonwebsocket.active.ActiveWsClient;
 import com.crimsonwall.crimsonwebsocket.active.AuthorizationReplayResult;
@@ -84,15 +85,32 @@ public final class AutoScanner {
             int channelId,
             Profile profile,
             List<FrameRecord> frames,
-            ScenarioOptions baseOptions,
+            ScenarioOptions options0,
             FindingSink sink) {
+        // All combinations share one control, so one stop ends the whole scan.
+        ScenarioOptions baseOptions =
+                options0.getScanControl() != null
+                        ? options0
+                        : options0.toBuilder().scanControl(new ScanControl()).build();
         List<Finding> findings = new ArrayList<>();
         List<FuzzResult> fuzzResults = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
         List<HandshakeMatrixRow> matrix = new ArrayList<>();
         List<AuthorizationReplayResult> auth = new ArrayList<>();
         Set<String> seenWarnings = new LinkedHashSet<>();
-        List<Candidate> candidates = deriveCandidates(frames);
+        // A scan changes and sends captured frames. Do not use write frames without consent.
+        List<FrameRecord> usable = new ArrayList<>();
+        for (FrameRecord frame : frames == null ? List.<FrameRecord>of() : frames) {
+            if (frame != null
+                    && (baseOptions.isAllowWriteReplay()
+                            || !AuthReplayChecker.isWriteFrame(frame.getPayload()))) {
+                usable.add(frame);
+            }
+        }
+        if (frames != null && usable.size() < frames.size()) {
+            warnings.add("Write frames were not used: allowWriteReplay consent is off.");
+        }
+        List<Candidate> candidates = deriveCandidates(usable);
         List<String> payloadSets = choosePayloadSets(profile, baseOptions);
         if (candidates.isEmpty()) {
             warnings.add(
@@ -141,8 +159,14 @@ public final class AutoScanner {
                     if (!firstRun) {
                         builder.runCswsh(false).runTransport(false).runAuthReplay(false);
                     }
-                    ScenarioResult result =
-                            runner.run(baseline, channelId, profile, builder.build());
+                    ScenarioResult result;
+                    try {
+                        result = runner.run(baseline, channelId, profile, builder.build());
+                    } catch (IllegalArgumentException e) {
+                        // One bad target must not stop the other targets.
+                        warnings.add("Target " + field + " skipped: " + e.getMessage());
+                        continue;
+                    }
                     findings.addAll(result.getFindings());
                     fuzzResults.addAll(result.getFuzzResults());
                     for (String warning : result.getWarnings()) {

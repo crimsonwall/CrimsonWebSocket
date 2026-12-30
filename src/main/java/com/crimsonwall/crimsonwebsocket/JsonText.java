@@ -71,7 +71,8 @@ public final class JsonText {
         private final Kind kind;
         private final int start;
         private final int end;
-        private final String raw;
+        // The whole source text. All nodes share it.
+        private final String source;
         private final String stringValue;
         private final List<Entry> entries;
         private final List<Node> elements;
@@ -80,14 +81,14 @@ public final class JsonText {
                 Kind kind,
                 int start,
                 int end,
-                String raw,
+                String source,
                 String stringValue,
                 List<Entry> entries,
                 List<Node> elements) {
             this.kind = kind;
             this.start = start;
             this.end = end;
-            this.raw = raw;
+            this.source = source;
             this.stringValue = stringValue;
             this.entries = entries == null ? List.of() : entries;
             this.elements = elements == null ? List.of() : elements;
@@ -106,7 +107,7 @@ public final class JsonText {
         }
 
         public String getRaw() {
-            return raw;
+            return source.substring(start, end);
         }
 
         public List<Entry> getEntries() {
@@ -357,7 +358,7 @@ public final class JsonText {
         if (node.isString()) {
             return node.stringValue;
         }
-        return node.raw;
+        return node.getRaw();
     }
 
     /** Returns a node as a string value, or null when absent. */
@@ -368,7 +369,7 @@ public final class JsonText {
         if (node.isString()) {
             return node.stringValue;
         }
-        return node.raw;
+        return node.getRaw();
     }
 
     /** Returns a node as an integer, or null when absent or not a number. */
@@ -376,7 +377,7 @@ public final class JsonText {
         if (node == null || node.isNull()) {
             return null;
         }
-        String text = node.isString() ? node.stringValue : node.raw;
+        String text = node.isString() ? node.stringValue : node.getRaw();
         try {
             return Integer.valueOf(text.trim());
         } catch (NumberFormatException e) {
@@ -389,7 +390,7 @@ public final class JsonText {
         if (node == null || node.isNull()) {
             return null;
         }
-        String text = node.isString() ? node.stringValue : node.raw;
+        String text = node.isString() ? node.stringValue : node.getRaw();
         if ("true".equalsIgnoreCase(text)) {
             return Boolean.TRUE;
         }
@@ -723,7 +724,7 @@ public final class JsonText {
             if (pos < text.length() && text.charAt(pos) == '}') {
                 pos++;
                 return new Node(
-                        Kind.OBJECT, start, pos, text.substring(start, pos), null, entries, null);
+                        Kind.OBJECT, start, pos, text, null, entries, null);
             }
             while (true) {
                 skipWhitespace();
@@ -758,7 +759,7 @@ public final class JsonText {
                             Kind.OBJECT,
                             start,
                             pos,
-                            text.substring(start, pos),
+                            text,
                             null,
                             entries,
                             null);
@@ -775,7 +776,7 @@ public final class JsonText {
             if (pos < text.length() && text.charAt(pos) == ']') {
                 pos++;
                 return new Node(
-                        Kind.ARRAY, start, pos, text.substring(start, pos), null, null, elements);
+                        Kind.ARRAY, start, pos, text, null, null, elements);
             }
             while (true) {
                 Node value = readValue();
@@ -799,7 +800,7 @@ public final class JsonText {
                             Kind.ARRAY,
                             start,
                             pos,
-                            text.substring(start, pos),
+                            text,
                             null,
                             null,
                             elements);
@@ -812,7 +813,7 @@ public final class JsonText {
             int start = pos;
             String value = readStringValue();
             return new Node(
-                    Kind.STRING, start, pos, text.substring(start, pos), value, null, null);
+                    Kind.STRING, start, pos, text, value, null, null);
         }
 
         private String readStringValue() {
@@ -887,7 +888,7 @@ public final class JsonText {
             }
             pos += literal.length();
             return new Node(
-                    kind, start, pos, text.substring(start, pos), null, null, null);
+                    kind, start, pos, text, null, null, null);
         }
 
         private Node readNumber() {
@@ -938,7 +939,7 @@ public final class JsonText {
                 }
             }
             return new Node(
-                    Kind.NUMBER, start, pos, text.substring(start, pos), null, null, null);
+                    Kind.NUMBER, start, pos, text, null, null, null);
         }
 
         private IllegalArgumentException error(String message) {

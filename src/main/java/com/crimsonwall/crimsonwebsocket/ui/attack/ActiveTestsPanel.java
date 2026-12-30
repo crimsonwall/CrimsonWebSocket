@@ -86,7 +86,7 @@ public final class ActiveTestsPanel extends JPanel {
     private final JCheckBox insecureTlsBox =
             new JCheckBox(Msg.get("crimsonwebsocket.active.insecureTls"), false);
     private final JCheckBox changeIdsBox =
-            new JCheckBox(Msg.get("crimsonwebsocket.active.changeIds"), true);
+            new JCheckBox(Msg.get("crimsonwebsocket.active.changeIds"), false);
     private final JCheckBox writeReplayBox =
             new JCheckBox(Msg.get("crimsonwebsocket.active.allowWrites"), false);
     private final JTextField logoutUrlField = new JTextField("");

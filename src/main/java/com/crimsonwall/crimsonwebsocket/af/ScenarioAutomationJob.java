@@ -103,7 +103,6 @@ public class ScenarioAutomationJob extends AutomationJob {
     public String getTemplateDataMax() {
         return "- type: " + JOB_NAME + "\n"
                 + "  parameters:\n"
-                + "    channelId: 0\n"
                 + "    urlRegex: \"https://crimsonwall.com/.*\"\n"
                 + "    uri: \"wss://crimsonwall.com/ws\"\n"
                 + "    origin: \"https://crimsonwall.com\"\n"
@@ -112,7 +111,7 @@ public class ScenarioAutomationJob extends AutomationJob {
                 + "    credentialValue: \"\"\n"
                 + "    foreignCredentialValue: \"\"\n"
                 + "    roleCredentials: \"[]\"\n"
-                + "    changeIds: true\n"
+                + "    changeIds: false\n"
                 + "    allowWriteReplay: false\n"
                 + "    runCswsh: true\n"
                 + "    runTransport: true\n"
@@ -382,7 +381,7 @@ public class ScenarioAutomationJob extends AutomationJob {
             options.frames(
                     extension.getStore().list(channelId, 0L, extension.getStore().getMaxFrames()));
         }
-        options.changeIds(parameters.getChangeIds() == null || parameters.getChangeIds());
+        options.changeIds(parameters.getChangeIds() != null && parameters.getChangeIds());
         options.allowWriteReplay(Boolean.TRUE.equals(parameters.getAllowWriteReplay()));
         if (parameters.getSetupFrames() != null && !parameters.getSetupFrames().isBlank()) {
             options.setupFrames(parameters.getSetupFrames());

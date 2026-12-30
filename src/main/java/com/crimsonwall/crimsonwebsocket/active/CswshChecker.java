@@ -171,7 +171,7 @@ public final class CswshChecker {
                         .wascId(20)
                         .uri(baseline.getUri() == null ? null : baseline.getUri().toString())
                         .requestHeaders(baseline.getHeaders())
-                        .origin(baseline.getOrigin())
+                        .origin(FORGED_ORIGIN)
                         .attack("Origin: " + FORGED_ORIGIN)
                         .build();
         rows.add(
@@ -229,13 +229,16 @@ public final class CswshChecker {
             rows.add(rowFor("missing-credentials", outcome, null));
             return;
         }
+        // The server can authenticate with the first frame. The status 101 alone is weak proof.
         Finding finding =
-                Finding.builder("cswsh-missing-credentials", Severity.HIGH)
-                        .confidence(Confidence.HIGH)
+                Finding.builder("cswsh-missing-credentials", Severity.INFO)
+                        .confidence(Confidence.LOW)
                         .title("WebSocket handshake accepted with no session credentials")
                         .description(
                                 "The server completed the handshake with no cookie and no token"
-                                        + " sent. An unauthenticated client can open this socket.")
+                                        + " sent. An unauthenticated client can open this socket."
+                                        + " The server can still require authentication in a"
+                                        + " frame. Check this before you report it.")
                         .channelId(channelId)
                         .evidence("Session headers and URL credentials: absent")
                         .cwe(306)

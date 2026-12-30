@@ -38,6 +38,8 @@ import java.util.Set;
  */
 public final class ResponseOracle {
 
+    private static final int MIN_REFLECTED_LENGTH = 4;
+
     private final List<String> errorStrings;
     private final long timingThresholdMs;
 
@@ -61,6 +63,12 @@ public final class ResponseOracle {
      */
     public FuzzVerdict evaluate(String payload, Reply baseline, Reply reply) {
         return primary(evaluateSignals(payload, List.of(baseline), reply));
+    }
+
+    /** A short payload or a JSON literal appears in replies by chance. */
+    private static boolean isDistinctPayload(String payload) {
+        return payload.length() >= MIN_REFLECTED_LENGTH
+                && !payload.matches("(?i)true|false|null|-?[0-9.eE+-]+|\\[\\s*]|\\{\\s*}");
     }
 
     /**
@@ -101,7 +109,7 @@ public final class ResponseOracle {
         String replyText = reply.getText();
         if (replyText != null
                 && payload != null
-                && !payload.isEmpty()
+                && isDistinctPayload(payload)
                 && containsText(replyText, payload, true)
                 && !anyContains(samples, payload, true)) {
             signals.add(FuzzVerdict.REFLECTED);

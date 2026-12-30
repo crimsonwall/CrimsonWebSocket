@@ -31,8 +31,26 @@ public final class ScanControl {
         }
     }
 
+    // All live controls. Weak keys free finished runs.
+    private static final java.util.Set<ScanControl> LIVE =
+            java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private final AtomicBoolean paused = new AtomicBoolean();
+
+    /** Creates a control that {@link #cancelEvery()} can stop. */
+    public ScanControl() {
+        synchronized (LIVE) {
+            LIVE.add(this);
+        }
+    }
+
+    /** Stops every live run. Use it when the mode, scope or session changes. */
+    public static void cancelEvery() {
+        synchronized (LIVE) {
+            LIVE.forEach(ScanControl::cancel);
+        }
+    }
 
     public boolean isCancelled() {
         return cancelled.get();

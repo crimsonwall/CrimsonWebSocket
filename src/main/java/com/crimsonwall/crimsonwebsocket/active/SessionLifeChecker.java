@@ -17,6 +17,7 @@
  */
 package com.crimsonwall.crimsonwebsocket.active;
 
+import com.crimsonwall.crimsonwebsocket.JsonText;
 import com.crimsonwall.crimsonwebsocket.model.Confidence;
 import com.crimsonwall.crimsonwebsocket.model.Finding;
 import com.crimsonwall.crimsonwebsocket.model.Severity;
@@ -26,8 +27,12 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.parosproxy.paros.network.HttpMessage;
@@ -83,6 +88,8 @@ public final class SessionLifeChecker {
             LOGGER.debug("logout test skipped: no logout URL given");
             return Optional.empty();
         }
+        // The logout URL is a second target. Apply mode and scope to it.
+        new SafetyGate().checkTarget(logoutUrl.trim());
         ConnectionOutcome outcome = client.attempt(baseline);
         if (!outcome.isAccepted()) {
             outcome.close();
@@ -90,14 +97,17 @@ public final class SessionLifeChecker {
         }
         try (outcome) {
             ActiveSession session = outcome.getSession();
-            boolean logoutOk = performLogout(baseline, logoutUrl, logoutMethod);
+            String probe = probeFrame == null || probeFrame.isBlank() ? DEFAULT_PROBE : probeFrame;
+            // Get the reply before logout, to compare with the reply after logout.
+            Reply before = session.sendTextAndWait(probe, replyTimeout);
+            boolean logoutOk =
+                    performLogout(logoutContext(baseline, logoutUrl), logoutUrl, logoutMethod);
             if (!logoutOk) {
                 return Optional.empty();
             }
             if (!session.isOpen()) {
                 return Optional.empty();
             }
-            String probe = probeFrame == null || probeFrame.isBlank() ? DEFAULT_PROBE : probeFrame;
             Reply reply = session.sendTextAndWait(probe, replyTimeout);
             if (reply.isClosed() || reply.isTimedOut() || !session.isOpen()) {
                 return Optional.empty();
@@ -105,7 +115,7 @@ public final class SessionLifeChecker {
             boolean hasData =
                     (reply.getText() != null && !reply.getText().isBlank())
                             || (reply.getData() != null && reply.getData().length > 0);
-            if (!hasData) {
+            if (!hasData || isHeartbeat(reply) || !sameAnswer(before, reply)) {
                 return Optional.empty();
             }
             return Optional.of(
@@ -135,6 +145,76 @@ public final class SessionLifeChecker {
                             .origin(baseline.getOrigin())
                             .build());
         }
+    }
+
+    /** Removes the channel credentials when the logout URL is on another host. */
+    static HandshakeContext logoutContext(HandshakeContext baseline, String logoutUrl) {
+        URI channel = baseline.getUri();
+        try {
+            URI target = URI.create(logoutUrl.trim());
+            String scheme = String.valueOf(target.getScheme());
+            boolean secure = "https".equalsIgnoreCase(scheme) || "wss".equalsIgnoreCase(scheme);
+            // Do not send secure channel credentials over cleartext.
+            boolean downgrade = channel != null && "wss".equalsIgnoreCase(channel.getScheme())
+                    && !secure;
+            if (channel != null
+                    && channel.getHost() != null
+                    && channel.getHost().equalsIgnoreCase(target.getHost())
+                    && !downgrade) {
+                return baseline;
+            }
+        } catch (IllegalArgumentException e) {
+            LOGGER.debug("cannot read the logout URL: {}", e.getMessage());
+        }
+        return baseline.withoutCredentials();
+    }
+
+    /** Returns true for a pong or an empty acknowledgement. These carry no session data. */
+    private static boolean isHeartbeat(Reply reply) {
+        if (reply.getText() == null) {
+            return false;
+        }
+        String text = reply.getText().replace("\u001e", "").trim();
+        if (text.equalsIgnoreCase("pong") || AuthReplayChecker.isGenericAck(reply)) {
+            return true;
+        }
+        try {
+            String type = JsonText.scalarString(JsonText.parse(text).get("type"));
+            return type != null
+                    && List.of("pong", "ping", "ka", "heartbeat", "connection_keep_alive", "ack", "6")
+                            .contains(type.toLowerCase(java.util.Locale.ROOT));
+        } catch (RuntimeException | StackOverflowError e) {
+            return false;
+        }
+    }
+
+    /** Returns true when the reply after logout matches the reply before logout. */
+    private static boolean sameAnswer(Reply before, Reply after) {
+        if (AuthReplayChecker.isErrorReply(after)) {
+            return false;
+        }
+        if (before.getText() == null || after.getText() == null) {
+            return Arrays.equals(before.getData(), after.getData());
+        }
+        if (before.getText().equals(after.getText())) {
+            return true;
+        }
+        // Values such as a time stamp can differ. Compare the field names.
+        try {
+            Set<String> first = keys(before.getText());
+            return !first.isEmpty() && first.equals(keys(after.getText()));
+        } catch (RuntimeException | StackOverflowError e) {
+            return false;
+        }
+    }
+
+    private static Set<String> keys(String text) {
+        Set<String> out = new HashSet<>();
+        for (JsonText.Entry entry :
+                JsonText.parse(text.replace("\u001e", "").trim()).getEntries()) {
+            out.add(entry.getKey());
+        }
+        return out;
     }
 
     private boolean performLogout(

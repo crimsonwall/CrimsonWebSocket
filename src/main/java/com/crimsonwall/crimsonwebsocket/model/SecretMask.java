@@ -31,11 +31,19 @@ public final class SecretMask {
     private static final Pattern HEADER =
             Pattern.compile(
                     "(?i)((?:proxy-)?(?:authorization|cookie|set-cookie)\\s*[:=]\\s*)([^\\r\\n]+)");
+    private static final String KEYS =
+            "access_token|refresh_token|id_token|token|password|passwd|secret|api[_-]?key|"
+                    + "sessionid|session_id|session|jsessionid|phpsessid|csrf|xsrf|sig|signature|jwt";
     private static final Pattern KEY_VALUE =
             Pattern.compile(
-                    "(?i)((?:\"|')?(?:access_token|refresh_token|id_token|token|password|passwd|"
-                            + "secret|api[_-]?key|sessionid|session_id|session|jsessionid|phpsessid|"
-                            + "csrf|xsrf|sig|signature|jwt)(?:\"|')?\\s*[:=]\\s*)([\"']?)([^\"'\\s,;&}\\]\\[]+)");
+                    "(?i)((?:\"|')?(?:" + KEYS + ")(?:\"|')?\\s*[:=]\\s*)"
+                            + "([\"']?)((?:(?:bearer|basic)\\s+)?[^\"'\\s,;&}\\]\\[]+)");
+    // A quoted secret value. It can contain spaces. Mask up to the closing quote.
+    private static final Pattern QUOTED_VALUE =
+            Pattern.compile(
+                    "(?i)((?:\"|')?(?:authorization|" + KEYS + ")(?:\"|')?\\s*[:=]\\s*)"
+                            + "(?:(\")[^\"\\\\\r\\n]*+(?:\\\\.[^\"\\\\\r\\n]*+)*+"
+                            + "|(')[^'\\\\\r\\n]*+(?:\\\\.[^'\\\\\r\\n]*+)*+)");
     private static final Pattern LONG_SECRET =
             Pattern.compile("\\b[A-Za-z0-9._~+/=-]{24,}\\b");
     private static final Pattern URI_USER_INFO =
@@ -123,6 +131,7 @@ public final class SecretMask {
             return text;
         }
         String masked = HEADER.matcher(text).replaceAll("$1***");
+        masked = QUOTED_VALUE.matcher(masked).replaceAll("$1$2$3***");
         Matcher matcher = KEY_VALUE.matcher(masked);
         StringBuffer out = new StringBuffer();
         while (matcher.find()) {
