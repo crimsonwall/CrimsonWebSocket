@@ -1,6 +1,6 @@
 <zapaddon>
     <name>CrimsonWebSocket</name>
-    <version>0.5.1</version>
+    <version>0.5.2</version>
     <status>alpha</status>
     <description>Protocol-agnostic WebSocket frame capture, mutation, injection and replay for ZAP.</description>
     <author>Renico Koen / CrimsonWall</author>
