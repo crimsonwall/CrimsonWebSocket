@@ -431,8 +431,13 @@ public final class ActiveTestsPanel extends JPanel {
                 }
                 ScenarioOptions options =
                         optionBuilder
+                                // Do not replay captured frames to another endpoint.
                                 .frames(
                                         channelId < 0
+                                                        || captured == null
+                                                        || !HandshakeCapture.sameEndpoint(
+                                                                captured.getUri(),
+                                                                context.getUri())
                                                 ? List.of()
                                                 : extension
                                                         .getStore()
