@@ -100,6 +100,7 @@ dependencies {
     testImplementation("org.zaproxy:zap:2.17.0")
     testImplementation(files(websocketAddonJar))
     testImplementation(files(automationAddonJar))
+    testImplementation("org.mockito:mockito-core:5.14.2")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

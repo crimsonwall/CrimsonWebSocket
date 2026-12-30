@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Fixed
+
+- Alerts are raised outside the finding lock. This removes a freeze of the ZAP window.
+- Rules and drop rules ignore fragments and fragmented messages. Injected frames do not use up
+  drop counts.
+- JSON rules, mutation and fuzzing keep GraphQL-WS, SignalR and STOMP frames intact.
+- Authorization replay sends the original object ids by default and keeps correlation ids.
+  It replays only frames that are known reads unless `allowWriteReplay` is on.
+- Automatic scans do not use captured write frames unless `allowWriteReplay` is on.
+- The TLS check always uses a strict socket with a host name check.
+- A new composer session applies Safe mode and scope. Runs stop on Safe or Protected mode,
+  scope change and session change.
+- Native passive findings have no frame link. Stop capture also stops the native passive scan.
+- Findings reach the sink when found, so a stop does not lose them.
+- The logout test checks the logout URL, sends no credentials to another host and compares the
+  replies before and after logout.
+- Lower false positives for handshake credentials, reflected payloads and cleartext transport.
+- Better secret masking. Lower memory use for nested JSON. Alerts name the tested target.
+- The Modify action works for the Fuzzer processor. Captured frames stay with their host.
+
 Second review pass fixes and features:
 
 - Add protocol-aware reply correlation in active sessions: JSON-RPC, GraphQL-WS, SignalR,

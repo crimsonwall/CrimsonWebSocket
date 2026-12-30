@@ -230,8 +230,9 @@ the rule changes. Action types:
   traffic needs a proxy that supports it.
 - Binary frames are captured and can be replayed and injected as raw bytes. Rules, fuzzing
   and payload checks still work on text payloads only.
-- The listener sees frames after the proxy has reassembled them. Fragmentation and compression
-  are not visible here.
+- ZAP calls the listener for each fragment. The add-on captures only the last call, which holds
+  the full message. Mutation and drop rules skip fragmented messages.
+- Stop capture also stops the mutation and drop rules and the passive scan.
 - Injection requires a stored proxy for the channel. Channels opened before the add-on loaded
   may need to be reopened, or the add-on reloaded, before `inject` succeeds.
 
