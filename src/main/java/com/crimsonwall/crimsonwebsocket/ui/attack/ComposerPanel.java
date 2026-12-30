@@ -24,6 +24,7 @@ import com.crimsonwall.crimsonwebsocket.active.ActiveWsClient;
 import com.crimsonwall.crimsonwebsocket.active.HandshakeCapture;
 import com.crimsonwall.crimsonwebsocket.active.HandshakeContext;
 import com.crimsonwall.crimsonwebsocket.active.Reply;
+import com.crimsonwall.crimsonwebsocket.active.SafetyGate;
 import com.crimsonwall.crimsonwebsocket.FrameRecord;
 import com.crimsonwall.crimsonwebsocket.protocol.DecodedMessage;
 import com.crimsonwall.crimsonwebsocket.protocol.ProtocolDecoder;
@@ -324,9 +325,7 @@ public final class ComposerPanel extends JPanel {
                                                             Msg.get(
                                                             "crimsonwebsocket.active.noHandshake",
                                                             String.valueOf(channelId))));
-                    ActiveWsClient client =
-                            new ActiveWsClient(Duration.ofSeconds(10), insecure);
-                    try (ActiveSession session = client.connect(baseline)) {
+                    try (ActiveSession session = openFresh(new SafetyGate(), baseline, insecure)) {
                         Reply reply =
                                 opcode == 2
                                         ? session.sendBinaryAndWait(
@@ -384,6 +383,21 @@ public final class ComposerPanel extends JPanel {
                 }
             }
         }.execute();
+    }
+
+    /**
+     * Opens a new session after the safety check. Safe mode and scope apply here.
+     *
+     * @param gate mode and scope check
+     * @param baseline captured handshake
+     * @param insecure true to accept any server certificate
+     * @return the open session
+     * @throws IOException when the connection fails
+     */
+    static ActiveSession openFresh(SafetyGate gate, HandshakeContext baseline, boolean insecure)
+            throws IOException {
+        gate.check(baseline);
+        return new ActiveWsClient(Duration.ofSeconds(10), insecure).connect(baseline);
     }
 
     private void appendReply(String text) {
@@ -473,9 +487,7 @@ public final class ComposerPanel extends JPanel {
                                                             "crimsonwebsocket.active.noHandshake",
                                                             String.valueOf(
                                                                     record.getChannelId()))));
-                    ActiveWsClient client =
-                            new ActiveWsClient(Duration.ofSeconds(10), insecure);
-                    try (ActiveSession session = client.connect(baseline)) {
+                    try (ActiveSession session = openFresh(new SafetyGate(), baseline, insecure)) {
                         String payload =
                                 record.getForwarded() != null
                                         ? record.getForwarded()

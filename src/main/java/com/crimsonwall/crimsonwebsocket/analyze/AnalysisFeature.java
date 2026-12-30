@@ -563,7 +563,11 @@ public final class AnalysisFeature {
      * @param message captured WebSocket message
      */
     public void scanNativePassive(WebSocketScanHelper helper, WebSocketMessageDTO message) {
-        if (helper == null || message == null || !passive.isEnabled()) {
+        // Stop capture also stops this scan.
+        if (helper == null
+                || message == null
+                || !passive.isEnabled()
+                || !extension.getStore().isCapturing()) {
             return;
         }
         FrameRecord frame = frameFrom(message);
@@ -571,7 +575,9 @@ public final class AnalysisFeature {
             return;
         }
         List<Finding> found = passive.evaluate(frame);
-        for (Finding finding : found) {
+        for (Finding raw : found) {
+            // The native id is a number for one channel only. It is not an add-on frame id.
+            Finding finding = withoutFrame(raw);
             try {
                 if (sink.addWithoutAlert(finding)) {
                     int alertId = AlertFindingSink.raiseNativeAlert(helper, message, finding);
@@ -587,6 +593,11 @@ public final class AnalysisFeature {
                 LOGGER.debug("Native passive alert failed for check {}", finding.getCheckId(), e);
             }
         }
+    }
+
+    /** Returns a finding that does not point to a stored frame. */
+    static Finding withoutFrame(Finding finding) {
+        return finding.toBuilder().frameId(-1).build();
     }
 
     private static FrameRecord frameFrom(WebSocketMessageDTO message) {

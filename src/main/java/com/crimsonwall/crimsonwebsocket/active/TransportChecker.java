@@ -87,8 +87,9 @@ public final class TransportChecker {
             note = note + ", connection opened";
             session.close();
         } catch (IOException e) {
+            // No connection means that no data travels in clear text.
             LOGGER.debug("fresh connection to {} failed: {}", context.getUri(), e.getMessage());
-            note = note + ", connection failed: " + e.getMessage();
+            return Optional.empty();
         }
         return Optional.of(
                 Finding.builder("transport-cleartext", Severity.HIGH)
@@ -116,12 +117,11 @@ public final class TransportChecker {
         if (uri == null || uri.getHost() == null) {
             return Optional.empty();
         }
-        if (client != null && client.isUsingNativeTransport()) {
-            return checkNativeTls(context, channelId);
-        }
+        // Do the safety check before the direct connection.
+        new SafetyGate().check(context);
         int port = uri.getPort() == -1 ? 443 : uri.getPort();
         int timeoutMs = timeoutMillis();
-        try (SSLSocket socket = (SSLSocket) socketFactory().createSocket()) {
+        try (SSLSocket socket = (SSLSocket) SSLSocketFactory.getDefault().createSocket()) {
             configure(socket, uri, port, timeoutMs);
             socket.startHandshake();
             Certificate[] chain = socket.getSession().getPeerCertificates();
@@ -150,20 +150,6 @@ public final class TransportChecker {
         }
     }
 
-    private Optional<Finding> checkNativeTls(HandshakeContext context, int channelId) {
-        ConnectionOutcome outcome = client.attempt(context);
-        outcome.close();
-        if (outcome.isAccepted()) {
-            return Optional.empty();
-        }
-        String reason = outcome.getReason();
-        if (!isCertificateErrorText(reason)) {
-            return Optional.empty();
-        }
-        LOGGER.debug("native TLS validation failed for {}: {}", context.getUri(), reason);
-        return Optional.of(tlsInvalidFinding(context.getUri(), channelId, reason));
-    }
-
     private static Finding tlsInvalidFinding(URI uri, int channelId, String evidence) {
         return Finding.builder("transport-tls-invalid", Severity.MEDIUM)
                 .confidence(Confidence.MEDIUM)
@@ -181,21 +167,14 @@ public final class TransportChecker {
                 .build();
     }
 
-    private SSLSocketFactory socketFactory() {
-        return client == null
-                ? (SSLSocketFactory) SSLSocketFactory.getDefault()
-                : client.socketFactory();
-    }
-
+    /** Connects and turns on the host name check. */
     private void configure(SSLSocket socket, URI uri, int port, int timeoutMs)
             throws IOException {
         socket.connect(new InetSocketAddress(uri.getHost(), port), timeoutMs);
         socket.setSoTimeout(timeoutMs);
-        if (client == null || client.verifiesHostName()) {
-            SSLParameters parameters = socket.getSSLParameters();
-            parameters.setEndpointIdentificationAlgorithm("HTTPS");
-            socket.setSSLParameters(parameters);
-        }
+        SSLParameters parameters = socket.getSSLParameters();
+        parameters.setEndpointIdentificationAlgorithm("HTTPS");
+        socket.setSSLParameters(parameters);
     }
 
     private int timeoutMillis() {
@@ -256,7 +235,7 @@ public final class TransportChecker {
         }
         int port = uri.getPort() == -1 ? 443 : uri.getPort();
         int timeoutMs = timeoutMillis();
-        try (SSLSocket socket = (SSLSocket) socketFactory().createSocket()) {
+        try (SSLSocket socket = (SSLSocket) SSLSocketFactory.getDefault().createSocket()) {
             configure(socket, uri, port, timeoutMs);
             socket.startHandshake();
             Certificate[] chain = socket.getSession().getPeerCertificates();
