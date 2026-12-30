@@ -219,7 +219,7 @@ public final class ScenarioOptions {
         private ConsentGate consentGate = ConsentGate.closed();
         private Duration replyTimeout = Duration.ofSeconds(5);
         private final List<FrameRecord> frames = new ArrayList<>();
-        private boolean changeIds = true;
+        private boolean changeIds;
         private boolean allowWriteReplay;
         private SetupMacro setupMacro = SetupMacro.empty();
         private String oastCallback;

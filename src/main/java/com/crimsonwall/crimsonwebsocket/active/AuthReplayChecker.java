@@ -27,9 +27,12 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Replays a captured session on a fresh socket to test authorization.
@@ -70,7 +73,96 @@ public final class AuthReplayChecker {
                     "assign",
                     "modify",
                     "edit",
-                    "drop");
+                    "drop",
+                    "destroy",
+                    "purge",
+                    "truncate",
+                    "enable",
+                    "disable",
+                    "grant",
+                    "revoke",
+                    "approve",
+                    "reject",
+                    "register",
+                    "upload",
+                    "import",
+                    "mutation",
+                    "mark",
+                    "toggle",
+                    "change",
+                    "new",
+                    "make",
+                    "upsert",
+                    "replace",
+                    "apply",
+                    "close",
+                    "open",
+                    "lock",
+                    "unlock",
+                    "unsubscribe");
+
+    private static final Set<String> READ_WORDS =
+            Set.of(
+                    "get",
+                    "list",
+                    "read",
+                    "fetch",
+                    "find",
+                    "search",
+                    "query",
+                    "view",
+                    "show",
+                    "load",
+                    "lookup",
+                    "describe",
+                    "count",
+                    "subscribe",
+                    "subscription",
+                    "watch",
+                    "ping",
+                    "status",
+                    "check",
+                    "select",
+                    "retrieve",
+                    "download",
+                    "preview",
+                    "whoami",
+                    "connect",
+                    "connection",
+                    "stomp",
+                    "history",
+                    "info");
+
+    // Words that only say that a frame is a request.
+    private static final Set<String> ENVELOPE_WORDS =
+            Set.of("request", "req", "message", "msg", "call", "invoke", "invocation", "rpc", "start");
+
+    private static final Set<String> NESTED_KEYS =
+            Set.of("payload", "params", "data", "body", "arguments");
+
+    private static final Set<String> CORRELATION_KEYS =
+            Set.of(
+                    "requestId",
+                    "request_id",
+                    "correlationId",
+                    "correlation_id",
+                    "operationId",
+                    "invocationId");
+
+    private static final Set<String> ENVELOPE_KEYS =
+            Set.of(
+                    "jsonrpc",
+                    "method",
+                    "type",
+                    "op",
+                    "action",
+                    "event",
+                    "command",
+                    "params",
+                    "payload");
+
+    private static final Pattern GRAPHQL_MUTATION =
+            Pattern.compile("(?:^|[}\\s])mutation\\b\\s*\\w*\\s*[({@]");
 
     private static final List<String> ACTION_KEYS =
             List.of(
@@ -90,13 +182,21 @@ public final class AuthReplayChecker {
     private final boolean changeIds;
     private final boolean allowWrites;
 
+    private Runnable checkpoint = () -> {};
+
+    /** Sets the step that runs before each frame. It throws to stop the replay. */
+    public AuthReplayChecker withCheckpoint(Runnable step) {
+        this.checkpoint = step == null ? () -> {} : step;
+        return this;
+    }
+
     /**
      * Creates a checker.
      *
      * @param client the active client used to open each test connection
      */
     public AuthReplayChecker(ActiveWsClient client) {
-        this(client, Duration.ofSeconds(5), true, false);
+        this(client, Duration.ofSeconds(5), false, false);
     }
 
     /**
@@ -106,7 +206,7 @@ public final class AuthReplayChecker {
      * @param replyTimeout time to wait for a reply to each replayed frame
      */
     public AuthReplayChecker(ActiveWsClient client, Duration replyTimeout) {
-        this(client, replyTimeout, true, false);
+        this(client, replyTimeout, false, false);
     }
 
     /**
@@ -388,12 +488,14 @@ public final class AuthReplayChecker {
                         frame.getForwarded() != null
                                 ? frame.getForwarded()
                                 : frame.getPayload();
-                if (isWriteFrame(originalPayload) && !allowWrites) {
+                // Stop when the scan is cancelled.
+                checkpoint.run();
+                if (!allowWrites && !isReadFrame(originalPayload)) {
                     results.add(
                             new AuthorizationReplayResult(
                                     frame.getId(),
                                     AuthorizationReplayResult.Status.SKIPPED,
-                                    "write frame skipped: allowWriteReplay consent is off"));
+                                    "frame not known as a read: allowWriteReplay consent is off"));
                     continue;
                 }
                 String foreignPayload =
@@ -406,8 +508,15 @@ public final class AuthReplayChecker {
                                     "original user session closed before this frame"));
                     continue;
                 }
-                Reply originalReply = original.sendTextAndWait(originalPayload, replyTimeout);
-                Reply foreignReply = foreign.sendTextAndWait(foreignPayload, replyTimeout);
+                Set<String> correlation = requestCorrelationKeys(originalPayload);
+                Reply originalReply =
+                        withoutCorrelation(
+                                original.sendTextAndWait(originalPayload, replyTimeout),
+                                correlation);
+                Reply foreignReply =
+                        withoutCorrelation(
+                                foreign.sendTextAndWait(foreignPayload, replyTimeout),
+                                correlation);
                 AuthorizationReplayResult.Status status;
                 String detail;
                 if (foreignReply.isClosed() || !foreign.isOpen()) {
@@ -419,6 +528,10 @@ public final class AuthReplayChecker {
                 } else if (foreignReply.isTimedOut()) {
                     status = AuthorizationReplayResult.Status.UNCLEAR;
                     detail = "foreign reply timed out";
+                } else if (sameReply(originalReply, foreignReply)
+                        && isErrorReply(originalReply)) {
+                    status = AuthorizationReplayResult.Status.UNCLEAR;
+                    detail = "both replies were the same error";
                 } else if (sameReply(originalReply, foreignReply)
                         && hasContent(originalReply)
                         && !isGenericAck(originalReply)) {
@@ -477,60 +590,231 @@ public final class AuthReplayChecker {
         }
     }
 
-    /** Returns true when a frame looks like a state-changing command. */
-    static boolean isWriteFrame(String payload) {
-        if (payload == null) {
-            return false;
-        }
-        String trimmed = payload.trim();
-        if (trimmed.startsWith("SEND")
-                || trimmed.startsWith("DELETE")
-                || trimmed.startsWith("UNSUBSCRIBE")) {
-            return true;
-        }
-        try {
-            JsonText.Node root = JsonText.parse(trimmed);
-            if (!root.isObject()) {
-                return false;
-            }
-            for (String key : ACTION_KEYS) {
-                JsonText.Node node = root.get(key);
-                String value = JsonText.scalarString(node);
-                if (value != null && containsWriteWord(value)) {
+    /** Returns true when a frame has a name with a verb that changes data. */
+    public static boolean isWriteFrame(String payload) {
+        for (String name : frameNames(payload).all) {
+            for (String word : words(name)) {
+                if (WRITE_WORDS.contains(word)) {
                     return true;
                 }
-            }
-            return false;
-        } catch (RuntimeException e) {
-            // Socket.IO / JSON-RPC style envelopes: look for a leading event verb.
-            String lower = trimmed.toLowerCase(Locale.ROOT);
-            for (String word : WRITE_WORDS) {
-                if (lower.matches("(?s).*[\"']" + word + "[\"'].*")) {
-                    return true;
-                }
-            }
-            return false;
-        }
-    }
-
-    private static boolean containsWriteWord(String value) {
-        String lower = value.toLowerCase(Locale.ROOT);
-        for (String word : WRITE_WORDS) {
-            if (lower.equals(word)
-                    || lower.contains(word + ".")
-                    || lower.contains(word + "_")
-                    || lower.contains(word + "-")
-                    || lower.startsWith(word + ":")) {
-                return true;
-            }
-            // Common camelCase values such as deleteItem or updateUser.
-            if (lower.startsWith(word)
-                    && lower.length() > word.length()
-                    && Character.isUpperCase(value.charAt(word.length()))) {
-                return true;
             }
         }
         return false;
+    }
+
+    /**
+     * Returns true only when a frame is known to read data. An unknown frame is not a read.
+     *
+     * @param payload frame text
+     * @return true when all action names start with a read verb
+     */
+    static boolean isReadFrame(String payload) {
+        if (isWriteFrame(payload)) {
+            return false;
+        }
+        boolean read = false;
+        for (String name : frameNames(payload).actions) {
+            List<String> words = words(name);
+            if (words.isEmpty() || words.stream().allMatch(ENVELOPE_WORDS::contains)) {
+                continue;
+            }
+            // Check the start of the name and of its last part, such as "users.list".
+            String[] parts = name.split("[./:]");
+            List<String> last = words(parts.length == 0 ? "" : parts[parts.length - 1]);
+            boolean isRead =
+                    READ_WORDS.contains(words.get(0))
+                            || !last.isEmpty() && READ_WORDS.contains(last.get(0));
+            if (!isRead) {
+                return false;
+            }
+            read = true;
+        }
+        return read;
+    }
+
+    /** The names that a frame carries. Action names also decide if a frame is a read. */
+    private static final class Names {
+        final List<String> all = new ArrayList<>();
+        final List<String> actions = new ArrayList<>();
+
+        void action(String name) {
+            all.add(name);
+            actions.add(name);
+        }
+    }
+
+    private static Names frameNames(String payload) {
+        Names names = new Names();
+        if (payload == null) {
+            return names;
+        }
+        // SignalR can put more than one record in a frame.
+        for (String record : payload.split("\u001e")) {
+            String text = record.trim();
+            if (!text.isEmpty()) {
+                collectNames(text, names);
+            }
+        }
+        return names;
+    }
+
+    private static void collectNames(String text, Names names) {
+        try {
+            if (text.startsWith("{") || text.startsWith("[")) {
+                collectNames(JsonText.parse(text), names, 0);
+                return;
+            }
+            int array = text.indexOf('[');
+            if (array > 0 && text.substring(0, array).matches("[0-9][^\\[]*")) {
+                // Socket.IO: the first array item is the event name.
+                JsonText.Node node = JsonText.parse(text.substring(array));
+                if (node.isArray() && !node.getElements().isEmpty()) {
+                    String event = JsonText.scalarString(node.getElements().get(0));
+                    if (event != null) {
+                        names.action(event);
+                    }
+                    for (JsonText.Node element : node.getElements()) {
+                        collectNames(element, names, 1);
+                    }
+                }
+                return;
+            }
+        } catch (RuntimeException | StackOverflowError e) {
+            // Use the first word below.
+        }
+        // STOMP and plain text: the first word is the command.
+        String command = text.split("\\s", 2)[0];
+        names.action(command);
+        int body = text.indexOf("\n\n");
+        if (body > 0) {
+            String json = text.substring(body + 2).trim();
+            if (json.startsWith("{")) {
+                collectNames(json, names);
+            }
+        }
+    }
+
+    private static void collectNames(JsonText.Node node, Names names, int depth) {
+        if (node == null || depth > 6) {
+            return;
+        }
+        if (node.isArray()) {
+            for (JsonText.Node element : node.getElements()) {
+                collectNames(element, names, depth + 1);
+            }
+            return;
+        }
+        if (!node.isObject()) {
+            return;
+        }
+        for (JsonText.Entry entry : node.getEntries()) {
+            String key = entry.getKey();
+            JsonText.Node value = entry.getValue();
+            String scalar = value.isString() ? JsonText.string(value) : null;
+            if (scalar != null && (ACTION_KEYS.contains(key) || "target".equals(key))) {
+                names.action(scalar);
+            } else if (scalar != null && "operationName".equals(key)) {
+                names.all.add(scalar);
+            } else if (scalar != null && "query".equals(key)) {
+                collectGraphQl(scalar, names);
+            } else if (NESTED_KEYS.contains(key)) {
+                collectNames(value, names, depth + 1);
+            }
+        }
+    }
+
+    private static void collectGraphQl(String query, Names names) {
+        String text = query.replaceAll("#[^\n]*", " ").trim();
+        if (GRAPHQL_MUTATION.matcher(text).find()) {
+            names.action("mutation");
+        } else if (text.startsWith("{")
+                || text.startsWith("query")
+                || text.startsWith("subscription")) {
+            names.action("query");
+        }
+    }
+
+    /** Splits a name at camel case and at each character that is not a letter. */
+    private static List<String> words(String name) {
+        String spaced =
+                name.replaceAll("([a-z0-9])([A-Z])", "$1 $2")
+                        .replaceAll("([A-Z]+)([A-Z][a-z])", "$1 $2");
+        List<String> out = new ArrayList<>();
+        for (String word : spaced.split("[^A-Za-z]+")) {
+            if (!word.isEmpty()) {
+                out.add(word.toLowerCase(Locale.ROOT));
+            }
+        }
+        return out;
+    }
+
+    /** Returns the top-level keys of a request that match a reply to its request. */
+    static Set<String> correlationKeys(JsonText.Node root) {
+        Set<String> keys = new LinkedHashSet<>();
+        if (root == null || !root.isObject()) {
+            return keys;
+        }
+        // "id" is a request number only when the object is a message envelope.
+        boolean envelope =
+                root.getEntries().stream().anyMatch(e -> ENVELOPE_KEYS.contains(e.getKey()));
+        for (JsonText.Entry entry : root.getEntries()) {
+            String key = entry.getKey();
+            if (CORRELATION_KEYS.contains(key) || envelope && "id".equals(key)) {
+                keys.add(key);
+            }
+        }
+        return keys;
+    }
+
+    private static Set<String> requestCorrelationKeys(String request) {
+        try {
+            return correlationKeys(JsonText.parse(withoutSeparator(request)));
+        } catch (RuntimeException | StackOverflowError e) {
+            return Set.of();
+        }
+    }
+
+    private static String withoutSeparator(String text) {
+        return text == null ? "" : text.replace("\u001e", "").trim();
+    }
+
+    /** Removes the request correlation fields from a reply before the compare step. */
+    private static Reply withoutCorrelation(Reply reply, Set<String> keys) {
+        if (reply.getText() == null || keys.isEmpty()) {
+            return reply;
+        }
+        String text = withoutSeparator(reply.getText());
+        try {
+            for (String key : keys) {
+                JsonText.Node root = JsonText.parse(text);
+                if (root.isObject() && root.get(key) != null) {
+                    String removed = JsonText.remove(text, key);
+                    text = removed == null ? text : removed;
+                }
+            }
+        } catch (RuntimeException | StackOverflowError e) {
+            return reply;
+        }
+        return Reply.text(text, reply.getElapsedMs());
+    }
+
+    /** Returns true when a reply reports an error. Equal errors do not show access. */
+    static boolean isErrorReply(Reply reply) {
+        if (reply == null || reply.getText() == null) {
+            return false;
+        }
+        try {
+            JsonText.Node root = JsonText.parse(withoutSeparator(reply.getText()));
+            for (String key : List.of("error", "errors")) {
+                JsonText.Node node = root.get(key);
+                if (node != null && !node.isNull()) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (RuntimeException | StackOverflowError e) {
+            return false;
+        }
     }
 
     /** Changes id-like scalar values in a JSON payload for the foreign user replay. */
@@ -542,7 +826,21 @@ public final class AuthReplayChecker {
             JsonText.Node root = JsonText.parse(payload.trim());
             List<int[]> edits = new ArrayList<>(); // start, end, replacement index
             List<String> replacements = new ArrayList<>();
-            collectIdEdits(root, edits, replacements);
+            Set<String> keep = correlationKeys(root);
+            if (root.isObject()) {
+                for (JsonText.Entry entry : root.getEntries()) {
+                    if (keep.contains(entry.getKey())) {
+                        continue;
+                    }
+                    if (isIdKey(entry.getKey())) {
+                        collectIdValueEdits(entry.getValue(), edits, replacements);
+                    } else {
+                        collectIdEdits(entry.getValue(), edits, replacements);
+                    }
+                }
+            } else {
+                collectIdEdits(root, edits, replacements);
+            }
             if (edits.isEmpty()) {
                 return payload;
             }
@@ -675,6 +973,14 @@ public final class AuthReplayChecker {
             }
             for (JsonText.Entry entry : root.getEntries()) {
                 String key = entry.getKey().toLowerCase(Locale.ROOT);
+                JsonText.Node value = entry.getValue();
+                // A true, false or null result carries no data.
+                if ("jsonrpc".equals(key)
+                        || "result".equals(key)
+                                && (value.isNull()
+                                        || value.getKind() == JsonText.Kind.BOOLEAN)) {
+                    continue;
+                }
                 if (!List.of(
                                 "ok",
                                 "success",

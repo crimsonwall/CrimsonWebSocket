@@ -63,9 +63,17 @@ public final class RoleMatrixChecker {
     private final boolean changeIds;
     private final boolean allowWrites;
 
+    private Runnable checkpoint = () -> {};
+
+    /** Sets the step that runs before each frame. It throws to stop the replay. */
+    public RoleMatrixChecker withCheckpoint(Runnable step) {
+        this.checkpoint = step == null ? () -> {} : step;
+        return this;
+    }
+
     /** Creates a role matrix checker with the default policy. */
     public RoleMatrixChecker(ActiveWsClient client) {
-        this(client, Duration.ofSeconds(5), true, false);
+        this(client, Duration.ofSeconds(5), false, false);
     }
 
     /**
@@ -109,7 +117,8 @@ public final class RoleMatrixChecker {
             return new Report(results, findings, warnings);
         }
         AuthReplayChecker checker =
-                new AuthReplayChecker(client, replyTimeout, changeIds, allowWrites);
+                new AuthReplayChecker(client, replyTimeout, changeIds, allowWrites)
+                        .withCheckpoint(checkpoint);
         for (RoleCredential role : roles) {
             AuthReplayChecker.ReplayReport report =
                     checker.checkForeignDetailed(
