@@ -40,7 +40,7 @@ public final class NativePassiveScanner implements WebSocketPassiveScanner {
 
     @Override
     public String getName() {
-        return "CrimsonWebSocket passive checks";
+        return "Crimson WebSocket passive checks";
     }
 
     @Override

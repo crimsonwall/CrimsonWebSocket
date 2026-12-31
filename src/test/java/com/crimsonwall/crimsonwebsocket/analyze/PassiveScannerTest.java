@@ -122,6 +122,6 @@ class PassiveScannerTest {
     void nativeScannerExposesStableIdAndName() {
         NativePassiveScanner scanner = new NativePassiveScanner(null);
         assertEquals(NativePassiveScanner.SCANNER_ID, scanner.getId());
-        assertEquals("CrimsonWebSocket passive checks", scanner.getName());
+        assertEquals("Crimson WebSocket passive checks", scanner.getName());
     }
 }

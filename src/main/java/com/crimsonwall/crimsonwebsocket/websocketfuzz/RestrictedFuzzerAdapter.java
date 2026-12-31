@@ -108,7 +108,7 @@ public final class RestrictedFuzzerAdapter {
                     new RestrictedFuzzerAdapter(
                             extension, loader, handlerIface, uiIface, panelIface, processorIface);
             adapter.addMethod.invoke(extension, adapter.handlerProxy);
-            LOGGER.info("Registered CrimsonWebSocket WebSocket Fuzzer processor");
+            LOGGER.info("Registered Crimson WebSocket WebSocket Fuzzer processor");
             return adapter;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             LOGGER.debug("WebSocket Fuzzer integration is not available", e);

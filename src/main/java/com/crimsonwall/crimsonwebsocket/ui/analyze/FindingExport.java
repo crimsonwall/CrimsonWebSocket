@@ -188,6 +188,7 @@ public final class FindingExport {
         out.append("    {\n");
         out.append("      \"tool\": {\n");
         out.append("        \"driver\": {\n");
+        // Tools filter on this identifier. Do not change it.
         out.append("          \"name\": \"CrimsonWebSocket\",\n");
         out.append("          \"informationUri\": \"https://github.com/crimsonwall/crimsonwebsocket\",\n");
         out.append("          \"rules\": [\n");

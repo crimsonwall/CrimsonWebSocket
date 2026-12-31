@@ -276,7 +276,7 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
                 websocket.addAllChannelObserver(dropObserver);
             }
             attached = true;
-            LOGGER.info("CrimsonWebSocket attached to the WebSockets add-on");
+            LOGGER.info("Crimson WebSocket attached to the WebSockets add-on");
         }
         AnalysisFeature currentAnalysis = analysis;
         if (passiveBridge == null && currentAnalysis != null) {
@@ -301,7 +301,7 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
             }
         }
         attached = false;
-        LOGGER.info("CrimsonWebSocket detached from the WebSockets add-on");
+        LOGGER.info("Crimson WebSocket detached from the WebSockets add-on");
     }
 
     /**

@@ -80,11 +80,11 @@ public class ExtensionCrimsonWebSocketFuzzer extends ExtensionAdaptor {
 
     @Override
     public String getUIName() {
-        return "CrimsonWebSocket Fuzzer";
+        return "Crimson WebSocket Fuzzer";
     }
 
     @Override
     public String getDescription() {
-        return "Adds the CrimsonWebSocket structural mutation processor to the WebSocket Fuzzer.";
+        return "Adds the Crimson WebSocket structural mutation processor to the WebSocket Fuzzer.";
     }
 }

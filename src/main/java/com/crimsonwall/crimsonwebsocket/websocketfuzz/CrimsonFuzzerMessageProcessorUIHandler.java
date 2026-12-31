@@ -37,7 +37,7 @@ public final class CrimsonFuzzerMessageProcessorUIHandler {
     }
 
     public String getName() {
-        return "CrimsonWebSocket mutation";
+        return "Crimson WebSocket mutation";
     }
 
     public CrimsonFuzzerMessageProcessorUIPanel createPanel() {

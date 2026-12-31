@@ -22,7 +22,7 @@ val automationAddonJar =
     )
 
 zapAddOn {
-    addOnName.set("CrimsonWebSocket")
+    addOnName.set("Crimson WebSocket")
     addOnStatus.set(AddOnStatus.ALPHA)
 
     manifest {

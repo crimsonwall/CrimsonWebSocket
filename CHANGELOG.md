@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## [0.5.3] - 2026-12-31
+
+### Changed
+
+- The add-on display name now reads "Crimson WebSocket" (a space after "Crimson") everywhere it is shown: menus, tabs, dialogs, help and the options title. SARIF and JUnit exports keep the tool name `CrimsonWebSocket`.
 
 ### Fixed
 
@@ -121,7 +125,6 @@ Fix the critical, high-impact and lower-impact review findings from 29 December 
   results per session, prompt before overwriting exports, guard CSV formula cells, keep JSON
   evidence as strings, make result tables read-only, fix Frames tab pruning and numeric sort,
   add the Findings tab and add Safe/Protected mode safety checks.
-
 
 ## 0.5.1 (2026-12-16)
 

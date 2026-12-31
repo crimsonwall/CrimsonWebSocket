@@ -32,7 +32,7 @@ public final class CrimsonFuzzerMessageProcessorUI {
     }
 
     public String getName() {
-        return "CrimsonWebSocket mutation";
+        return "Crimson WebSocket mutation";
     }
 
     public String getDescription() {

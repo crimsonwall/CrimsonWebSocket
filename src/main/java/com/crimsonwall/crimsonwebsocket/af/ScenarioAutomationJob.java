@@ -142,7 +142,7 @@ public class ScenarioAutomationJob extends AutomationJob {
                 test.getData().setScanRuleId(entry.getValue());
                 test.getData().setAction(AutomationAlertTest.ACTION_PASS_IF_ABSENT);
                 test.getData().setOnFail(AbstractAutomationTest.OnFail.ERROR);
-                test.setName("CrimsonWebSocket " + entry.getKey() + " alert absent");
+                test.setName("Crimson WebSocket " + entry.getKey() + " alert absent");
                 addTest(test);
                 added++;
             } catch (RuntimeException e) {
@@ -270,17 +270,17 @@ public class ScenarioAutomationJob extends AutomationJob {
                 completed++;
             }
             if (completed == 0) {
-                progress.error("No CrimsonWebSocket scenario could run.");
+                progress.error("No Crimson WebSocket scenario could run.");
                 return;
             }
             progress.info(
-                    "CrimsonWebSocket completed "
+                    "Crimson WebSocket completed "
                             + completed
                             + " channel(s). Coverage: "
                             + coverage.summary());
             exportIfRequested(allFindings, progress);
         } catch (IOException | RuntimeException e) {
-            progress.error("CrimsonWebSocket scenario failed: " + e.getMessage());
+            progress.error("Crimson WebSocket scenario failed: " + e.getMessage());
         }
     }
 
@@ -473,14 +473,14 @@ public class ScenarioAutomationJob extends AutomationJob {
             Files.writeString(
                     path, FindingExport.format(findings, format), StandardCharsets.UTF_8);
             progress.info(
-                    "CrimsonWebSocket exported "
+                    "Crimson WebSocket exported "
                             + findings.size()
                             + " finding(s) as "
                             + format
                             + " to "
                             + path.toAbsolutePath());
         } catch (IOException | RuntimeException e) {
-            progress.error("CrimsonWebSocket export failed: " + e.getMessage());
+            progress.error("Crimson WebSocket export failed: " + e.getMessage());
         }
     }
 
@@ -501,16 +501,16 @@ public class ScenarioAutomationJob extends AutomationJob {
     /** Writes each finding to the progress. A medium or high finding is a warning. */
     private static void report(ScenarioResult result, AutomationProgress progress, int channelId) {
         progress.info(
-                "CrimsonWebSocket channel "
+                "Crimson WebSocket channel "
                         + channelId
                         + " found "
                         + result.getFindings().size()
                         + " finding(s).");
         for (String warning : result.getWarnings()) {
-            progress.warn("CrimsonWebSocket: " + warning);
+            progress.warn("Crimson WebSocket: " + warning);
         }
         progress.info(
-                "CrimsonWebSocket fuzz results: " + result.getFuzzResults().size() + ".");
+                "Crimson WebSocket fuzz results: " + result.getFuzzResults().size() + ".");
         for (Finding finding : result.getFindings()) {
             String line =
                     "["
@@ -552,7 +552,7 @@ public class ScenarioAutomationJob extends AutomationJob {
 
     @Override
     public String getSummary() {
-        return "CrimsonWebSocket scenario";
+        return "Crimson WebSocket scenario";
     }
 
     @Override

@@ -102,7 +102,7 @@ public class CrimsonWebSocketPanel extends org.parosproxy.paros.extension.Abstra
     public CrimsonWebSocketPanel(ExtensionCrimsonWebSocket extension) {
         super();
         this.extension = extension;
-        setName("CrimsonWebSocket");
+        setName("Crimson WebSocket");
         setIcon(icon());
         setLayout(new BorderLayout());
         add(buildToolbar(), BorderLayout.NORTH);

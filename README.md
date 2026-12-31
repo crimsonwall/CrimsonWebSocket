@@ -1,4 +1,4 @@
-# CrimsonWebSocket
+# Crimson WebSocket
 
 A ZAP add-on for **protocol-agnostic WebSocket testing**. It captures every frame in both
 directions, applies data-driven mutation rules, and injects or replays frames into a live
@@ -70,7 +70,7 @@ JSON field; actions use a JSON path or a regular expression replacement.
   messages. Enable `mutationFuzzing=true` on scenario/fuzz API calls or the Fuzzer tab checkbox;
   the automation job also accepts `mutationFuzzing`.
 - **ZAP WebSocket Fuzzer processor**: when the Fuzzer add-on is installed, a separate extension
-  registers a "CrimsonWebSocket mutation" processor in ZAP's WebSocket Fuzzer. The processor
+  registers a "Crimson WebSocket mutation" processor in ZAP's WebSocket Fuzzer. The processor
   applies the selected structural mutation to the fuzzed message; a JSON field path is optional.
   The built add-on declares a dependency only on that optional extension, so it still loads
   without the Fuzzer add-on.
@@ -110,7 +110,7 @@ JSON field; actions use a JSON path or a regular expression replacement.
   channel whose URL matches and runs the scenario once per channel. `exportFile` writes the
   combined findings as `csv`, `json`, `sarif` or `junit`; the format is inferred from the file
   extension when `exportFormat` is absent. Default alert tests fail a plan when a known
-  CrimsonWebSocket alert is present.
+  Crimson WebSocket alert is present.
 
 ## Requirements
 

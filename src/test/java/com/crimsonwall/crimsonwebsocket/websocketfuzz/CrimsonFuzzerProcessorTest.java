@@ -39,7 +39,7 @@ class CrimsonFuzzerProcessorTest {
                 new CrimsonFuzzerMessageProcessor(MutationMode.TYPE_CONFUSION, "q");
         WebSocketMessageDTO result = processor.processMessage(message);
         assertEquals("{\"id\":1,\"q\":12345}", result.getPayload());
-        assertEquals("CrimsonWebSocket mutation (Type confusion)", processor.getName());
+        assertEquals("Crimson WebSocket mutation (Type confusion)", processor.getName());
     }
 
     @Test
@@ -47,7 +47,7 @@ class CrimsonFuzzerProcessorTest {
         CrimsonFuzzerMessageProcessorUIHandler handler =
                 new CrimsonFuzzerMessageProcessorUIHandler();
         assertTrue(handler.isEnabled(new WebSocketMessageDTO()));
-        assertEquals("CrimsonWebSocket mutation", handler.getName());
+        assertEquals("Crimson WebSocket mutation", handler.getName());
         assertFalse(handler.isDefault());
         assertNotNull(handler.createDefault());
         CrimsonFuzzerMessageProcessorUIPanel panel = handler.createPanel();

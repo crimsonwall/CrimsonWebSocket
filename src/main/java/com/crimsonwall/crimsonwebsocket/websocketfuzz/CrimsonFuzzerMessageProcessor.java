@@ -58,7 +58,7 @@ public final class CrimsonFuzzerMessageProcessor {
     }
 
     public String getName() {
-        return "CrimsonWebSocket mutation (" + mode.getLabel() + ")";
+        return "Crimson WebSocket mutation (" + mode.getLabel() + ")";
     }
 
     public String getDescription() {

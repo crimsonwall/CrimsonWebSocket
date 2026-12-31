@@ -88,6 +88,6 @@ public class ExtensionCrimsonWebSocketAutomation extends ExtensionAdaptor {
 
     @Override
     public String getDescription() {
-        return "Automation Framework job for CrimsonWebSocket scenarios.";
+        return "Automation Framework job for Crimson WebSocket scenarios.";
     }
 }
