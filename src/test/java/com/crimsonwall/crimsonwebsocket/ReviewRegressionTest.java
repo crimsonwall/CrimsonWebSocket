@@ -19,6 +19,7 @@ package com.crimsonwall.crimsonwebsocket;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -38,6 +39,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.zaproxy.zap.extension.websocket.WebSocketMessage;
+import org.zaproxy.zap.extension.websocket.WebSocketProxy;
 
 /** Regression tests for the review findings. */
 class ReviewRegressionTest {
@@ -126,6 +128,24 @@ class ReviewRegressionTest {
     @Test
     void jsonNodesShareTheSourceText() {
         String text = "[".repeat(200) + "1" + "]".repeat(200);
-        assertEquals(text, JsonText.parse(text).getRaw());
+        JsonText.Node root = JsonText.parse(text);
+        assertEquals(text, root.getRaw());
+        // A nested node must hold the same text object, not a copy of its part.
+        JsonText.Node node = root;
+        while (node.isArray()) {
+            node = node.getElements().get(0);
+            assertSame(root.source(), node.source());
+        }
+    }
+
+    @Test
+    void fragmentsDoNotReachTheStore() {
+        ExtensionCrimsonWebSocket extension = new ExtensionCrimsonWebSocket();
+        extension.getStore().setCapturing(true);
+        WebSocketMessage message = mock(WebSocketMessage.class);
+        when(message.isFinished()).thenReturn(false);
+        extension.onMessageFrame(1, message, WebSocketProxy.Initiator.PROXY);
+        verify(message, never()).getReadablePayload();
+        assertTrue(extension.getStore().list(1, 0L, 10).isEmpty());
     }
 }

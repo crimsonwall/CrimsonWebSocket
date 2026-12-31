@@ -22,6 +22,7 @@ import com.crimsonwall.crimsonwebsocket.JsonText;
 import com.crimsonwall.crimsonwebsocket.model.Confidence;
 import com.crimsonwall.crimsonwebsocket.model.Finding;
 import com.crimsonwall.crimsonwebsocket.model.Severity;
+import com.crimsonwall.crimsonwebsocket.protocol.StompDecoder;
 import java.math.BigInteger;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -64,7 +65,6 @@ public final class AuthReplayChecker {
                     "move",
                     "rename",
                     "execute",
-                    "run",
                     "reset",
                     "clear",
                     "cancel",
@@ -89,19 +89,21 @@ public final class AuthReplayChecker {
                     "mutation",
                     "mark",
                     "toggle",
-                    "change",
-                    "new",
                     "make",
                     "upsert",
                     "replace",
                     "apply",
                     "close",
-                    "open",
-                    "lock",
                     "unlock",
                     "unsubscribe");
 
-    private static final Set<String> READ_WORDS =
+    // These words name a change only at the start of a name, such as "openTicket".
+    // In "getOpenOrders" they describe the data.
+    private static final Set<String> LEADING_WRITE_WORDS =
+            Set.of("run", "change", "new", "open", "lock");
+
+    // A name that starts with one of these verbs reads data.
+    private static final Set<String> READ_VERBS =
             Set.of(
                     "get",
                     "list",
@@ -112,20 +114,21 @@ public final class AuthReplayChecker {
                     "query",
                     "view",
                     "show",
-                    "load",
                     "lookup",
                     "describe",
+                    "watch",
+                    "retrieve",
+                    "download",
+                    "preview");
+
+    // These words show a read only when they are the full name part.
+    private static final Set<String> READ_NAMES =
+            Set.of(
                     "count",
                     "subscribe",
                     "subscription",
-                    "watch",
                     "ping",
                     "status",
-                    "check",
-                    "select",
-                    "retrieve",
-                    "download",
-                    "preview",
                     "whoami",
                     "connect",
                     "connection",
@@ -133,12 +136,56 @@ public final class AuthReplayChecker {
                     "history",
                     "info");
 
+    // A joined name can hold a second action, such as "getAndIncrement".
+    private static final Set<String> JOIN_WORDS = Set.of("and", "or", "then");
+
+    // These keys always hold the name of the operation.
+    private static final Set<String> OPERATION_KEYS =
+            Set.of(
+                    "operationname",
+                    "procedure",
+                    "proc",
+                    "fn",
+                    "func",
+                    "function",
+                    "rpc",
+                    "handler",
+                    "methodname",
+                    "actionname",
+                    "commandname");
+
+    // These keys hold the operation name only when no other name is specific.
+    private static final Set<String> WEAK_OPERATION_KEYS = Set.of("name", "path", "route");
+
+    // These keys show a stored GraphQL document. The frame does not show what it does.
+    private static final List<String> STORED_QUERY_KEYS =
+            List.of(
+                    "documentId",
+                    "queryId",
+                    "docId",
+                    "doc_id",
+                    "hash",
+                    "sha256Hash",
+                    "persistedQuery");
+
     // Words that only say that a frame is a request.
     private static final Set<String> ENVELOPE_WORDS =
             Set.of("request", "req", "message", "msg", "call", "invoke", "invocation", "rpc", "start");
 
+    // The name search also reads the objects below these keys.
     private static final Set<String> NESTED_KEYS =
-            Set.of("payload", "params", "data", "body", "arguments");
+            Set.of(
+                    "payload",
+                    "params",
+                    "data",
+                    "body",
+                    "arguments",
+                    "request",
+                    "message",
+                    "msg",
+                    "command",
+                    "call",
+                    "rpc");
 
     private static final Set<String> CORRELATION_KEYS =
             Set.of(
@@ -161,8 +208,13 @@ public final class AuthReplayChecker {
                     "params",
                     "payload");
 
-    private static final Pattern GRAPHQL_MUTATION =
-            Pattern.compile("(?:^|[}\\s])mutation\\b\\s*\\w*\\s*[({@]");
+    // GraphQL strings and comments can hold any text. The search removes them first.
+    private static final Pattern GRAPHQL_TEXT =
+            Pattern.compile(
+                    "\"\"\"(?s:.*?)\"\"\"|\"(?:[^\"\\\\\n]|\\\\.)*+\"|#[^\r\n]*");
+
+    // A plain text command holds only these characters.
+    private static final Pattern PLAIN_COMMAND = Pattern.compile("[A-Za-z0-9_.:/-]+");
 
     private static final List<String> ACTION_KEYS =
             List.of(
@@ -592,10 +644,18 @@ public final class AuthReplayChecker {
 
     /** Returns true when a frame has a name with a verb that changes data. */
     public static boolean isWriteFrame(String payload) {
-        for (String name : frameNames(payload).all) {
-            for (String word : words(name)) {
-                if (WRITE_WORDS.contains(word)) {
-                    return true;
+        return hasWriteName(frameNames(payload));
+    }
+
+    private static boolean hasWriteName(Names names) {
+        for (String name : names.all) {
+            for (String part : name.split("[./:]")) {
+                List<String> words = words(part);
+                for (int i = 0; i < words.size(); i++) {
+                    if (WRITE_WORDS.contains(words.get(i))
+                            || i == 0 && LEADING_WRITE_WORDS.contains(words.get(i))) {
+                        return true;
+                    }
                 }
             }
         }
@@ -603,39 +663,68 @@ public final class AuthReplayChecker {
     }
 
     /**
-     * Returns true only when a frame is known to read data. An unknown frame is not a read.
+     * Returns true only when a frame clearly reads data. A frame in doubt is not a read.
      *
      * @param payload frame text
-     * @return true when all action names start with a read verb
+     * @return true when each action and operation name reads data
      */
-    static boolean isReadFrame(String payload) {
-        if (isWriteFrame(payload)) {
+    public static boolean isReadFrame(String payload) {
+        Names names = frameNames(payload);
+        if (names.doubt || hasWriteName(names)) {
             return false;
         }
+        List<String> required = new ArrayList<>(names.actions);
+        // A specific name, such as "getUser", tells that "name" is only data.
+        if (names.actions.stream().noneMatch(n -> words(n).size() > 1 && isReadName(n))) {
+            required.addAll(names.weak);
+        }
         boolean read = false;
-        for (String name : frameNames(payload).actions) {
+        boolean specific = false;
+        for (String name : required) {
             List<String> words = words(name);
             if (words.isEmpty() || words.stream().allMatch(ENVELOPE_WORDS::contains)) {
                 continue;
             }
-            // Check the start of the name and of its last part, such as "users.list".
-            String[] parts = name.split("[./:]");
-            List<String> last = words(parts.length == 0 ? "" : parts[parts.length - 1]);
-            boolean isRead =
-                    READ_WORDS.contains(words.get(0))
-                            || !last.isEmpty() && READ_WORDS.contains(last.get(0));
-            if (!isRead) {
+            if (!isReadName(name)) {
                 return false;
             }
             read = true;
+            specific |= !"query".equalsIgnoreCase(name);
         }
-        return read;
+        // A query text that is not GraphQL can be a command. "query" alone does not clear it.
+        return read && (!names.opaqueQuery || specific);
     }
 
-    /** The names that a frame carries. Action names also decide if a frame is a read. */
+    /** Returns true when the last part of a name, such as "users.list", reads data. */
+    private static boolean isReadName(String name) {
+        if (words(name).stream().anyMatch(JOIN_WORDS::contains)) {
+            return false;
+        }
+        String[] parts = name.split("[./:]");
+        List<String> last = words(parts.length == 0 ? "" : parts[parts.length - 1]);
+        if (last.isEmpty()) {
+            return false;
+        }
+        if (READ_VERBS.contains(last.get(0))) {
+            return true;
+        }
+        // "connection_init" opens a GraphQL-WS session and changes no data.
+        return last.size() == 1 && READ_NAMES.contains(last.get(0))
+                || last.equals(List.of("connection", "init"));
+    }
+
+    /** The names that a frame carries. */
     private static final class Names {
+        // Each name. The write check reads this list.
         final List<String> all = new ArrayList<>();
+        // Names that must read data.
         final List<String> actions = new ArrayList<>();
+        // Names that must read data when no action is specific.
+        final List<String> weak = new ArrayList<>();
+        // The frame has a part that the check cannot understand.
+        boolean doubt;
+        // A "query" value is not a GraphQL document.
+        boolean opaqueQuery;
 
         void action(String name) {
             all.add(name);
@@ -660,42 +749,69 @@ public final class AuthReplayChecker {
 
     private static void collectNames(String text, Names names) {
         try {
-            if (text.startsWith("{") || text.startsWith("[")) {
+            if (text.startsWith("{")) {
                 collectNames(JsonText.parse(text), names, 0);
                 return;
             }
             int array = text.indexOf('[');
-            if (array > 0 && text.substring(0, array).matches("[0-9][^\\[]*")) {
-                // Socket.IO: the first array item is the event name.
-                JsonText.Node node = JsonText.parse(text.substring(array));
-                if (node.isArray() && !node.getElements().isEmpty()) {
-                    String event = JsonText.scalarString(node.getElements().get(0));
-                    if (event != null) {
-                        names.action(event);
-                    }
-                    for (JsonText.Node element : node.getElements()) {
-                        collectNames(element, names, 1);
-                    }
-                }
+            // Socket.IO puts a number before the array. A plain array has no number.
+            if (array == 0
+                    || array > 0 && text.substring(0, array).matches("[0-9][^\\[]*")) {
+                collectEvent(JsonText.parse(text.substring(array)), names);
                 return;
             }
         } catch (RuntimeException | StackOverflowError e) {
-            // Use the first word below.
+            names.doubt = true;
         }
         // STOMP and plain text: the first word is the command.
         String command = text.split("\\s", 2)[0];
         names.action(command);
-        int body = text.indexOf("\n\n");
-        if (body > 0) {
-            String json = text.substring(body + 2).trim();
-            if (json.startsWith("{")) {
-                collectNames(json, names);
+        if (!PLAIN_COMMAND.matcher(command).matches()) {
+            names.doubt = true;
+        }
+        int body = text.replace("\r\n", "\n").indexOf("\n\n");
+        if (new StompDecoder().supports(text)) {
+            if (body > 0) {
+                String json = text.replace("\r\n", "\n").substring(body + 2).trim();
+                if (json.startsWith("{")) {
+                    // Remove the NUL end byte of STOMP.
+                    collectNames(json.replace("\u0000", "").trim(), names);
+                }
             }
+        } else if (words(text.substring(command.length())).stream()
+                .anyMatch(WRITE_WORDS::contains)) {
+            names.doubt = true;
+        }
+    }
+
+    /** Reads an event array. The first text item is the event name. */
+    private static void collectEvent(JsonText.Node node, Names names) {
+        if (!node.isArray() || node.getElements().isEmpty()) {
+            return;
+        }
+        List<JsonText.Node> items = node.getElements();
+        String event = JsonText.scalarString(items.get(0));
+        if (items.get(0).isString() && event != null) {
+            names.action(event);
+            // In ["call", "deleteUser"] the second item is the operation.
+            if (items.size() > 1
+                    && items.get(1).isString()
+                    && words(event).stream().allMatch(ENVELOPE_WORDS::contains)) {
+                names.action(JsonText.string(items.get(1)));
+            }
+        }
+        for (JsonText.Node element : items) {
+            collectNames(element, names, 1);
         }
     }
 
     private static void collectNames(JsonText.Node node, Names names, int depth) {
-        if (node == null || depth > 6) {
+        if (node == null || !node.isObject() && !node.isArray()) {
+            return;
+        }
+        if (depth > 6) {
+            // The check does not read deeper levels.
+            names.doubt = true;
             return;
         }
         if (node.isArray()) {
@@ -704,34 +820,94 @@ public final class AuthReplayChecker {
             }
             return;
         }
-        if (!node.isObject()) {
-            return;
+        // Read the GraphQL document first. It decides how to read "operationName".
+        boolean document = false;
+        String query = JsonText.scalarString(node.get("query"));
+        if (node.get("query") != null && node.get("query").isString() && query != null) {
+            document = collectGraphQl(query, names);
+        }
+        if (!document && isStoredQuery(node)) {
+            names.doubt = true;
         }
         for (JsonText.Entry entry : node.getEntries()) {
-            String key = entry.getKey();
+            String key = entry.getKey().toLowerCase(Locale.ROOT);
             JsonText.Node value = entry.getValue();
             String scalar = value.isString() ? JsonText.string(value) : null;
             if (scalar != null && (ACTION_KEYS.contains(key) || "target".equals(key))) {
                 names.action(scalar);
-            } else if (scalar != null && "operationName".equals(key)) {
+            } else if (scalar != null && document && "operationname".equals(key)) {
                 names.all.add(scalar);
-            } else if (scalar != null && "query".equals(key)) {
-                collectGraphQl(scalar, names);
+            } else if (scalar != null && OPERATION_KEYS.contains(key)) {
+                names.action(scalar);
+            } else if (scalar != null && WEAK_OPERATION_KEYS.contains(key)) {
+                names.weak.add(scalar);
             } else if (NESTED_KEYS.contains(key)) {
                 collectNames(value, names, depth + 1);
             }
         }
     }
 
-    private static void collectGraphQl(String query, Names names) {
-        String text = query.replaceAll("#[^\n]*", " ").trim();
-        if (GRAPHQL_MUTATION.matcher(text).find()) {
-            names.action("mutation");
-        } else if (text.startsWith("{")
-                || text.startsWith("query")
-                || text.startsWith("subscription")) {
-            names.action("query");
+    /** Returns true when an object asks for a stored query and shows no query text. */
+    private static boolean isStoredQuery(JsonText.Node node) {
+        if (node.get("operationName") != null || node.get("extensions") != null) {
+            return true;
         }
+        String type = JsonText.scalarString(node.get("type"));
+        JsonText.Node payload = node.get("payload");
+        if (!("subscribe".equals(type) || "start".equals(type))
+                || payload == null
+                || !payload.isObject()
+                || payload.get("query") != null) {
+            return false;
+        }
+        return STORED_QUERY_KEYS.stream().anyMatch(key -> payload.get(key) != null);
+    }
+
+    /**
+     * Adds the operation type of a GraphQL document.
+     *
+     * @return true when the text is a GraphQL document
+     */
+    private static boolean collectGraphQl(String query, Names names) {
+        // GraphQL ignores commas and a byte order mark.
+        String text =
+                GRAPHQL_TEXT
+                        .matcher(query)
+                        .replaceAll(" ")
+                        .replace(',', ' ')
+                        .replace('\uFEFF', ' ')
+                        .trim();
+        // Only a word outside all brackets gives an operation type.
+        StringBuilder outside = new StringBuilder();
+        int depth = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '{' || c == '(' || c == '[') {
+                depth++;
+                outside.append(' ');
+            } else if (c == '}' || c == ')' || c == ']') {
+                depth--;
+                outside.append(' ');
+            } else if (depth == 0) {
+                outside.append(c);
+            }
+        }
+        if (Arrays.asList(outside.toString().split("\\W+")).contains("mutation")) {
+            names.action("mutation");
+            return true;
+        }
+        if (text.startsWith("{") || text.matches("(?s)(query|subscription|fragment)\\b.*\\{.*")) {
+            names.action("query");
+            return true;
+        }
+        List<String> words = words(text);
+        if (text.contains("{")
+                || text.contains(";")
+                || !words.isEmpty() && WRITE_WORDS.contains(words.get(0))) {
+            names.doubt = true;
+        }
+        names.opaqueQuery = true;
+        return false;
     }
 
     /** Splits a name at camel case and at each character that is not a letter. */

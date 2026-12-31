@@ -249,7 +249,8 @@ public class ScenarioAutomationJob extends AutomationJob {
                                     + " has no captured handshake and no uri was given.");
                     continue;
                 }
-                ScenarioOptions options = buildOptions(profile, target.channelId, progress);
+                ScenarioOptions options =
+                        buildOptions(profile, target.channelId, captured, baseline, progress);
                 if (options == null) {
                     return;
                 }
@@ -346,7 +347,11 @@ public class ScenarioAutomationJob extends AutomationJob {
     }
 
     private ScenarioOptions buildOptions(
-            Profile profile, int channelId, AutomationProgress progress) {
+            Profile profile,
+            int channelId,
+            HandshakeContext captured,
+            HandshakeContext baseline,
+            AutomationProgress progress) {
         ScenarioOptions.Builder options =
                 ScenarioOptions.builder()
                         .runCswsh(parameters.getRunCswsh() == null || parameters.getRunCswsh())
@@ -378,8 +383,18 @@ public class ScenarioAutomationJob extends AutomationJob {
             options.roleCredentialsJson(parameters.getRoleCredentials());
         }
         if (extension != null && channelId >= 0) {
-            options.frames(
-                    extension.getStore().list(channelId, 0L, extension.getStore().getMaxFrames()));
+            // Captured frames can hold tokens. Send them only to the captured endpoint.
+            if (mayUseCapturedFrames(captured, baseline)) {
+                options.frames(
+                        extension
+                                .getStore()
+                                .list(channelId, 0L, extension.getStore().getMaxFrames()));
+            } else {
+                progress.warn(
+                        "Channel "
+                                + channelId
+                                + ": captured frames not used. The target is another endpoint.");
+            }
         }
         options.changeIds(parameters.getChangeIds() != null && parameters.getChangeIds());
         options.allowWriteReplay(Boolean.TRUE.equals(parameters.getAllowWriteReplay()));
@@ -426,6 +441,13 @@ public class ScenarioAutomationJob extends AutomationJob {
             }
         }
         return options.build();
+    }
+
+    /** Returns true when the target is the endpoint that the frames came from. */
+    static boolean mayUseCapturedFrames(HandshakeContext captured, HandshakeContext baseline) {
+        return captured != null
+                && baseline != null
+                && HandshakeCapture.sameEndpoint(captured.getUri(), baseline.getUri());
     }
 
     private void exportIfRequested(List<Finding> findings, AutomationProgress progress) {

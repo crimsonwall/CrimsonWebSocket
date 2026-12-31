@@ -45,6 +45,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import javax.swing.BorderFactory;
@@ -603,6 +604,8 @@ public final class FuzzerPanel extends JPanel {
         ScanControl control = new ScanControl();
         currentControl = control;
         stopButton.setEnabled(true);
+        // Keep each result. A stopped run shows the results that it has.
+        List<FuzzResult> partial = Collections.synchronizedList(new ArrayList<>());
 
         new SwingWorker<ScenarioResult, Void>() {
             @Override
@@ -651,6 +654,7 @@ public final class FuzzerPanel extends JPanel {
                 }
                 ActiveWsClient client = new ActiveWsClient(Duration.ofSeconds(10), insecure);
                 return new ScenarioRunner(client, extension.getFindingSink())
+                        .onFuzzResult(partial::add)
                         .run(context, channel, profile, builder.build());
             }
 
@@ -683,6 +687,7 @@ public final class FuzzerPanel extends JPanel {
                     }
                     if (root instanceof ScanControl.CancelledException) {
                         statusLabel.setText(Msg.get("crimsonwebsocket.fuzzer.stopped"));
+                        lastResults = List.copyOf(partial);
                         rebuildResultTable();
                         return;
                     }

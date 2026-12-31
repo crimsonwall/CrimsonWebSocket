@@ -233,6 +233,10 @@ the rule changes. Action types:
 - ZAP calls the listener for each fragment. The add-on captures only the last call, which holds
   the full message. Mutation and drop rules skip fragmented messages.
 - Stop capture also stops the mutation and drop rules and the passive scan.
+- Without `allowWriteReplay`, replay and channel scan send only frames that are clearly reads. A
+  frame in doubt is not sent. This includes stored GraphQL queries.
+- The TLS certificate check uses the ZAP HTTP proxy (basic authentication only). With a SOCKS
+  proxy it gives a warning and does not run.
 - Injection requires a stored proxy for the channel. Channels opened before the add-on loaded
   may need to be reopened, or the add-on reloaded, before `inject` succeeds.
 

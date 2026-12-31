@@ -98,17 +98,26 @@ public final class AutoScanner {
         List<HandshakeMatrixRow> matrix = new ArrayList<>();
         List<AuthorizationReplayResult> auth = new ArrayList<>();
         Set<String> seenWarnings = new LinkedHashSet<>();
-        // A scan changes and sends captured frames. Do not use write frames without consent.
+        // A scan changes and sends captured frames. Without consent, use only known reads.
         List<FrameRecord> usable = new ArrayList<>();
+        int skipped = 0;
         for (FrameRecord frame : frames == null ? List.<FrameRecord>of() : frames) {
-            if (frame != null
-                    && (baseOptions.isAllowWriteReplay()
-                            || !AuthReplayChecker.isWriteFrame(frame.getPayload()))) {
+            // The scan sends only client frames.
+            if (frame == null || !"c2s".equals(frame.getDirection())) {
+                continue;
+            }
+            if (baseOptions.isAllowWriteReplay()
+                    || AuthReplayChecker.isReadFrame(frame.getPayload())) {
                 usable.add(frame);
+            } else {
+                skipped++;
             }
         }
-        if (frames != null && usable.size() < frames.size()) {
-            warnings.add("Write frames were not used: allowWriteReplay consent is off.");
+        if (skipped > 0) {
+            warnings.add(
+                    skipped
+                            + " client frame(s) not known as a read were not used:"
+                            + " allowWriteReplay consent is off.");
         }
         List<Candidate> candidates = deriveCandidates(usable);
         List<String> payloadSets = choosePayloadSets(profile, baseOptions);

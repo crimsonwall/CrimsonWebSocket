@@ -21,6 +21,15 @@ import com.crimsonwall.crimsonwebsocket.model.Confidence;
 import com.crimsonwall.crimsonwebsocket.model.Finding;
 import com.crimsonwall.crimsonwebsocket.model.Severity;
 import java.io.IOException;
+import org.parosproxy.paros.network.ConnectionParam;
+import org.parosproxy.paros.model.Model;
+import java.util.function.Function;
+import java.util.List;
+import java.util.Base64;
+import java.util.ArrayList;
+import java.nio.charset.StandardCharsets;
+import java.net.Socket;
+import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.security.cert.CertPathBuilderException;
@@ -49,6 +58,43 @@ public final class TransportChecker {
     private static final Logger LOGGER = LogManager.getLogger(TransportChecker.class);
 
     private final ActiveWsClient client;
+    private final Function<String, ProxyRoute> routes;
+    private final List<String> warnings = new ArrayList<>();
+
+    /** How the TLS check connects to a host. */
+    static final class ProxyRoute {
+        static final ProxyRoute DIRECT = new ProxyRoute(null, 0, null, null);
+
+        final String host;
+        final int port;
+        // The value of the Proxy-Authorization header, or null.
+        final String authorization;
+        // The reason why no route is available, or null.
+        final String unsupported;
+
+        private ProxyRoute(String host, int port, String authorization, String unsupported) {
+            this.host = host;
+            this.port = port;
+            this.authorization = authorization;
+            this.unsupported = unsupported;
+        }
+
+        static ProxyRoute http(String host, int port, String user, String password) {
+            String authorization =
+                    user == null
+                            ? null
+                            : "Basic "
+                                    + Base64.getEncoder()
+                                            .encodeToString(
+                                                    (user + ":" + password)
+                                                            .getBytes(StandardCharsets.UTF_8));
+            return new ProxyRoute(host, port, authorization, null);
+        }
+
+        static ProxyRoute unsupported(String reason) {
+            return new ProxyRoute(null, 0, null, reason);
+        }
+    }
 
     /**
      * Creates a checker.
@@ -56,7 +102,47 @@ public final class TransportChecker {
      * @param client the active client used to open the test connection
      */
     public TransportChecker(ActiveWsClient client) {
+        this(
+                client,
+                client != null && client.isUsingNativeTransport()
+                        ? TransportChecker::zapRoute
+                        : host -> ProxyRoute.DIRECT);
+    }
+
+    /** Creates a checker with a chosen proxy route, for tests. */
+    TransportChecker(ActiveWsClient client, Function<String, ProxyRoute> routes) {
         this.client = client;
+        this.routes = routes;
+    }
+
+    /** Returns the reasons why a part of the last check did not run. */
+    public List<String> getWarnings() {
+        return List.copyOf(warnings);
+    }
+
+    /** Reads the outgoing proxy from the ZAP network settings. */
+    @SuppressWarnings("deprecation")
+    private static ProxyRoute zapRoute(String host) {
+        try {
+            // The network add-on gives its settings through this object.
+            ConnectionParam settings =
+                    Model.getSingleton().getOptionsParam().getConnectionParam();
+            if (settings.isUseSocksProxy()) {
+                return ProxyRoute.unsupported("ZAP uses a SOCKS proxy");
+            }
+            if (!settings.isUseProxy(host)) {
+                return ProxyRoute.DIRECT;
+            }
+            boolean auth = settings.isUseProxyChainAuth();
+            return ProxyRoute.http(
+                    settings.getProxyChainName(),
+                    settings.getProxyChainPort(),
+                    auth ? settings.getProxyChainUserName() : null,
+                    auth ? settings.getProxyChainPassword() : null);
+        } catch (RuntimeException | LinkageError e) {
+            LOGGER.debug("cannot read the ZAP proxy settings: {}", e.getMessage());
+            return ProxyRoute.unsupported("the ZAP proxy settings cannot be read");
+        }
     }
 
     /**
@@ -121,21 +207,18 @@ public final class TransportChecker {
         new SafetyGate().check(context);
         int port = uri.getPort() == -1 ? 443 : uri.getPort();
         int timeoutMs = timeoutMillis();
-        try (SSLSocket socket = (SSLSocket) SSLSocketFactory.getDefault().createSocket()) {
-            configure(socket, uri, port, timeoutMs);
+        ProxyRoute route = routes.apply(uri.getHost());
+        if (route.unsupported != null) {
+            warnings.add("TLS certificate check skipped: " + route.unsupported + ".");
+            return Optional.empty();
+        }
+        try (SSLSocket socket = open(route, uri.getHost(), port, timeoutMs)) {
             socket.startHandshake();
-            Certificate[] chain = socket.getSession().getPeerCertificates();
-            if (chain.length > 0 && chain[0] instanceof X509Certificate x509) {
-                LOGGER.info(
-                        "wss certificate for {}: subject={}, issuer={}, notAfter={}",
-                        uri.getHost(),
-                        x509.getSubjectX500Principal(),
-                        x509.getIssuerX500Principal(),
-                        x509.getNotAfter());
-            }
+            logCertificate(uri, socket);
             return Optional.empty();
         } catch (SSLException e) {
             if (!isCertificateError(e)) {
+                warnIfProxied(route, e);
                 LOGGER.debug(
                         "TLS handshake with {} failed for a non-certificate reason: {}",
                         uri.getHost(),
@@ -145,8 +228,17 @@ public final class TransportChecker {
             LOGGER.debug("TLS validation failed for {}: {}", uri.getHost(), e.getMessage());
             return Optional.of(tlsInvalidFinding(uri, channelId, String.valueOf(e.getMessage())));
         } catch (Exception e) {
+            warnIfProxied(route, e);
             LOGGER.debug("could not read the certificate for {}: {}", uri.getHost(), e.getMessage());
             return Optional.empty();
+        }
+    }
+
+    private void warnIfProxied(ProxyRoute route, Exception error) {
+        if (route.host != null) {
+            warnings.add(
+                    "TLS certificate check did not finish through the ZAP proxy: "
+                            + error.getMessage());
         }
     }
 
@@ -167,14 +259,70 @@ public final class TransportChecker {
                 .build();
     }
 
-    /** Connects and turns on the host name check. */
-    private void configure(SSLSocket socket, URI uri, int port, int timeoutMs)
+    /** Connects directly or through the proxy, and turns on the host name check. */
+    private static SSLSocket open(ProxyRoute route, String host, int port, int timeoutMs)
             throws IOException {
-        socket.connect(new InetSocketAddress(uri.getHost(), port), timeoutMs);
-        socket.setSoTimeout(timeoutMs);
-        SSLParameters parameters = socket.getSSLParameters();
-        parameters.setEndpointIdentificationAlgorithm("HTTPS");
-        socket.setSSLParameters(parameters);
+        SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+        Socket plain = new Socket();
+        try {
+            plain.setSoTimeout(timeoutMs);
+            if (route.host == null) {
+                plain.connect(new InetSocketAddress(host, port), timeoutMs);
+            } else {
+                plain.connect(new InetSocketAddress(route.host, route.port), timeoutMs);
+                tunnel(plain, route, host + ":" + port);
+            }
+            // The host name here is used for SNI and for the certificate check.
+            SSLSocket socket = (SSLSocket) factory.createSocket(plain, host, port, true);
+            SSLParameters parameters = socket.getSSLParameters();
+            parameters.setEndpointIdentificationAlgorithm("HTTPS");
+            socket.setSSLParameters(parameters);
+            return socket;
+        } catch (IOException | RuntimeException e) {
+            plain.close();
+            throw e;
+        }
+    }
+
+    /** Asks the HTTP proxy for a tunnel with CONNECT. */
+    private static void tunnel(Socket socket, ProxyRoute route, String target)
+            throws IOException {
+        StringBuilder request = new StringBuilder();
+        request.append("CONNECT ").append(target).append(" HTTP/1.1\r\n");
+        request.append("Host: ").append(target).append("\r\n");
+        if (route.authorization != null) {
+            request.append("Proxy-Authorization: ").append(route.authorization).append("\r\n");
+        }
+        request.append("\r\n");
+        socket.getOutputStream()
+                .write(request.toString().getBytes(StandardCharsets.ISO_8859_1));
+        socket.getOutputStream().flush();
+        // Read one byte at a time. The TLS data after the headers must stay in the socket.
+        StringBuilder response = new StringBuilder();
+        InputStream in = socket.getInputStream();
+        while (response.indexOf("\r\n\r\n") < 0) {
+            int next = in.read();
+            if (next < 0 || response.length() > 8192) {
+                throw new IOException("the proxy gave no complete CONNECT reply");
+            }
+            response.append((char) next);
+        }
+        String status = response.substring(0, response.indexOf("\r\n"));
+        if (!status.matches("HTTP/1\\.[01] 2\\d\\d.*")) {
+            throw new IOException("the proxy refused CONNECT: " + status);
+        }
+    }
+
+    private static void logCertificate(URI uri, SSLSocket socket) throws SSLException {
+        Certificate[] chain = socket.getSession().getPeerCertificates();
+        if (chain.length > 0 && chain[0] instanceof X509Certificate x509) {
+            LOGGER.info(
+                    "wss certificate for {}: subject={}, issuer={}, notAfter={}",
+                    uri.getHost(),
+                    x509.getSubjectX500Principal(),
+                    x509.getIssuerX500Principal(),
+                    x509.getNotAfter());
+        }
     }
 
     private int timeoutMillis() {
@@ -234,19 +382,13 @@ public final class TransportChecker {
             return;
         }
         int port = uri.getPort() == -1 ? 443 : uri.getPort();
-        int timeoutMs = timeoutMillis();
-        try (SSLSocket socket = (SSLSocket) SSLSocketFactory.getDefault().createSocket()) {
-            configure(socket, uri, port, timeoutMs);
+        ProxyRoute route = routes.apply(uri.getHost());
+        if (route.unsupported != null) {
+            return;
+        }
+        try (SSLSocket socket = open(route, uri.getHost(), port, timeoutMillis())) {
             socket.startHandshake();
-            Certificate[] chain = socket.getSession().getPeerCertificates();
-            if (chain.length > 0 && chain[0] instanceof X509Certificate x509) {
-                LOGGER.info(
-                        "wss certificate for {}: subject={}, issuer={}, notAfter={}",
-                        uri.getHost(),
-                        x509.getSubjectX500Principal(),
-                        x509.getIssuerX500Principal(),
-                        x509.getNotAfter());
-            }
+            logCertificate(uri, socket);
         } catch (Exception e) {
             LOGGER.debug("could not read the certificate for {}: {}", uri.getHost(), e.getMessage());
         }

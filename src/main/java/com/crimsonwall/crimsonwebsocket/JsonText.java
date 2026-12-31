@@ -110,6 +110,11 @@ public final class JsonText {
             return source.substring(start, end);
         }
 
+        // The tests use this to make sure that nodes share one source text.
+        String source() {
+            return source;
+        }
+
         public List<Entry> getEntries() {
             return entries;
         }

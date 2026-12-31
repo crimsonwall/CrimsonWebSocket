@@ -73,6 +73,15 @@ public final class ScenarioRunner {
         this.sink = sink;
     }
 
+    // Gets each fuzz result at once. A stopped run then keeps its partial results.
+    private Consumer<FuzzResult> resultListener = result -> {};
+
+    /** Sets a listener that gets each fuzz result when it is ready. */
+    public ScenarioRunner onFuzzResult(Consumer<FuzzResult> listener) {
+        this.resultListener = listener == null ? result -> {} : listener;
+        return this;
+    }
+
     /**
      * Runs one scenario.
      *
@@ -141,9 +150,11 @@ public final class ScenarioRunner {
         }
         stop.checkpoint();
         if (options.isRunTransport()) {
-            new TransportChecker(client)
+            TransportChecker transport = new TransportChecker(client);
+            transport
                     .check(baseline, channelId, options.isSensitiveDataExpected())
                     .ifPresent(publish);
+            warnings.addAll(transport.getWarnings());
         }
         stop.checkpoint();
         if (options.isRunAuthReplay()) {
@@ -199,7 +210,10 @@ public final class ScenarioRunner {
                         options,
                         warnings,
                         stop,
-                        result -> fuzzFindings(List.of(result), channelId).forEach(publish));
+                        result -> {
+                            resultListener.accept(result);
+                            fuzzFindings(List.of(result), channelId).forEach(publish);
+                        });
         List<FuzzResult> fuzzResults = fuzzRun.results;
         ScanCoverage coverage = buildCoverage(
                 startedAt,

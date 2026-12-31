@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Without `allowWriteReplay`, replay and channel scan send only frames that are clearly reads.
+  Operation names, stored GraphQL queries and unclear frames are checked. The scan reports the
+  number of frames that it did not use.
+- Names such as `getOpenOrders` and `listNewMessages` are reads again.
+- The logout test compares value types and status values. It needs a reply before logout.
+- The automation job uses captured frames only on the captured endpoint.
+- The TLS check connects through the ZAP HTTP proxy. It warns when it cannot run.
+- A stopped Fuzzer tab run shows its partial results.
+
 ## [0.5.2] - 2026-12-30
 
 ### Fixed

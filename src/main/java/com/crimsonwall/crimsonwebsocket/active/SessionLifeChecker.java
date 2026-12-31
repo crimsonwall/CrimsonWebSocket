@@ -54,6 +54,8 @@ public final class SessionLifeChecker {
     private final ActiveWsClient client;
     private final Duration replyTimeout;
 
+    private final SafetyGate gate;
+
     /**
      * Creates a checker.
      *
@@ -61,6 +63,12 @@ public final class SessionLifeChecker {
      * @param replyTimeout time to wait for the probe reply
      */
     public SessionLifeChecker(ActiveWsClient client, Duration replyTimeout) {
+        this(client, replyTimeout, new SafetyGate());
+    }
+
+    /** Creates a checker with a chosen safety gate, for tests. */
+    SessionLifeChecker(ActiveWsClient client, Duration replyTimeout, SafetyGate gate) {
+        this.gate = gate;
         this.client = client;
         this.replyTimeout = replyTimeout == null ? Duration.ofSeconds(5) : replyTimeout;
     }
@@ -89,7 +97,7 @@ public final class SessionLifeChecker {
             return Optional.empty();
         }
         // The logout URL is a second target. Apply mode and scope to it.
-        new SafetyGate().checkTarget(logoutUrl.trim());
+        gate.checkTarget(logoutUrl.trim());
         ConnectionOutcome outcome = client.attempt(baseline);
         if (!outcome.isAccepted()) {
             outcome.close();
@@ -188,30 +196,87 @@ public final class SessionLifeChecker {
         }
     }
 
+    // These fields give the result of a request. Their values must not change.
+    private static final Set<String> STATUS_KEYS =
+            Set.of(
+                    "status",
+                    "statuscode",
+                    "status_code",
+                    "code",
+                    "ok",
+                    "success",
+                    "authenticated",
+                    "authorized",
+                    "type",
+                    "error",
+                    "errors");
+
     /** Returns true when the reply after logout matches the reply before logout. */
-    private static boolean sameAnswer(Reply before, Reply after) {
+    static boolean sameAnswer(Reply before, Reply after) {
+        // Without a good reply before logout, there is nothing to compare.
+        if (before.isTimedOut() || before.isClosed()) {
+            return false;
+        }
         if (AuthReplayChecker.isErrorReply(after)) {
             return false;
         }
         if (before.getText() == null || after.getText() == null) {
-            return Arrays.equals(before.getData(), after.getData());
+            byte[] first = before.getData();
+            return before.getText() == null
+                    && after.getText() == null
+                    && first != null
+                    && first.length > 0
+                    && Arrays.equals(first, after.getData());
         }
         if (before.getText().equals(after.getText())) {
             return true;
         }
-        // Values such as a time stamp can differ. Compare the field names.
+        // Values such as a time stamp can differ. Compare names, types and status values.
         try {
-            Set<String> first = keys(before.getText());
-            return !first.isEmpty() && first.equals(keys(after.getText()));
+            JsonText.Node first = JsonText.parse(before.getText().replace("\u001e", "").trim());
+            JsonText.Node second = JsonText.parse(after.getText().replace("\u001e", "").trim());
+            return (first.isObject() && !first.getEntries().isEmpty()
+                            || first.isArray() && !first.getElements().isEmpty())
+                    && sameShape(first, second, 0);
         } catch (RuntimeException | StackOverflowError e) {
             return false;
         }
     }
 
-    private static Set<String> keys(String text) {
+    private static boolean sameShape(JsonText.Node first, JsonText.Node second, int depth) {
+        if (first.getKind() != second.getKind() || depth > 20) {
+            return false;
+        }
+        if (first.isArray()) {
+            // An empty list after logout means that the server sent no data.
+            if (first.getElements().isEmpty() || second.getElements().isEmpty()) {
+                return first.getElements().isEmpty() && second.getElements().isEmpty();
+            }
+            return sameShape(first.getElements().get(0), second.getElements().get(0), depth + 1);
+        }
+        if (!first.isObject()) {
+            return true;
+        }
+        if (!keys(first).equals(keys(second))) {
+            return false;
+        }
+        for (JsonText.Entry entry : first.getEntries()) {
+            JsonText.Node value = entry.getValue();
+            JsonText.Node other = second.get(entry.getKey());
+            if (STATUS_KEYS.contains(entry.getKey().toLowerCase(java.util.Locale.ROOT))
+                    && !value.getRaw().equals(other.getRaw())) {
+                return false;
+            }
+            if (!sameShape(value, other, depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static Set<String> keys(JsonText.Node node) {
         Set<String> out = new HashSet<>();
-        for (JsonText.Entry entry :
-                JsonText.parse(text.replace("\u001e", "").trim()).getEntries()) {
+        for (JsonText.Entry entry : node.getEntries()) {
             out.add(entry.getKey());
         }
         return out;
