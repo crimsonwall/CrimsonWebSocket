@@ -30,9 +30,11 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.parosproxy.paros.network.HttpMessage;
@@ -220,6 +222,14 @@ public final class SessionLifeChecker {
         if (AuthReplayChecker.isErrorReply(after)) {
             return false;
         }
+        // A probe that fails before logout gives no proof. A constant error is equal each time.
+        if (isFailure(before)) {
+            return false;
+        }
+        // A new denial after logout shows that the server ended the session.
+        if (isDenial(after.getText()) && !isDenial(before.getText())) {
+            return false;
+        }
         if (before.getText() == null || after.getText() == null) {
             byte[] first = before.getData();
             return before.getText() == null
@@ -241,6 +251,85 @@ public final class SessionLifeChecker {
         } catch (RuntimeException | StackOverflowError e) {
             return false;
         }
+    }
+
+    // These phrases show that the server refuses the request.
+    private static final Pattern DENIAL =
+            Pattern.compile(
+                    "\\b(unauthori[sz]ed|unauthenticated|forbidden|denied"
+                            + "|not (logged|signed) ?in|not (authori[sz]ed|authenticated)"
+                            + "|(login|log in|sign in|signin|authentication|auth) required"
+                            + "|please (log ?in|sign ?in)|(session|token) (has )?expired"
+                            + "|invalid (session|token)|(logged|signed) out)\\b");
+
+    // These words in a result field show that the request failed.
+    private static final Pattern FAILURE =
+            Pattern.compile("\\b(error|unknown|unsupported|invalid|fail|failed|failure)\\b");
+
+    /** Returns true when a text holds a denial phrase. */
+    private static boolean isDenial(String text) {
+        return text != null && DENIAL.matcher(plain(text)).find();
+    }
+
+    /** Makes a text lower case and changes "_" and "-" to spaces. */
+    private static String plain(String text) {
+        return text.toLowerCase(Locale.ROOT).replace('_', ' ').replace('-', ' ');
+    }
+
+    /** Returns true when a reply reports that its request failed. */
+    private static boolean isFailure(Reply reply) {
+        if (reply.getText() == null) {
+            return false;
+        }
+        String text = reply.getText().replace("\u001e", "").trim();
+        JsonText.Node root;
+        try {
+            root = JsonText.parse(text);
+        } catch (RuntimeException | StackOverflowError e) {
+            // Plain text: examine the full reply.
+            return isDenial(text) || FAILURE.matcher(plain(text)).find();
+        }
+        if (!root.isObject()) {
+            return false;
+        }
+        for (JsonText.Entry entry : root.getEntries()) {
+            String key = entry.getKey().toLowerCase(Locale.ROOT);
+            JsonText.Node value = entry.getValue();
+            String raw = value.getRaw().trim();
+            // An HTTP style status of 400 or more.
+            if (CODE_KEYS.contains(key) && raw.matches("\"?[45]\\d\\d\"?")) {
+                return true;
+            }
+            if (FLAG_KEYS.contains(key) && "false".equals(raw)) {
+                return true;
+            }
+            if (value.isString() && (RESULT_KEYS.contains(key) || "type".equals(key))) {
+                String found = JsonText.string(value);
+                // Long text is data. Only a short value states a result.
+                if (found.length() <= 80
+                        && (isDenial(found) || FAILURE.matcher(plain(found)).find())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static final Set<String> CODE_KEYS =
+            Set.of("status", "statuscode", "status_code", "code");
+
+    private static final Set<String> FLAG_KEYS =
+            Set.of("ok", "success", "authenticated", "authorized");
+
+    // These fields can give the result as text.
+    private static final Set<String> RESULT_KEYS =
+            Set.of("status", "result", "message", "msg", "reason", "data");
+
+    /** Returns true when two single values are equal. Numbers can change, such as a time. */
+    private static boolean sameValue(JsonText.Node first, JsonText.Node second) {
+        return first.getRaw()
+                .replaceAll("[0-9]+", "0")
+                .equals(second.getRaw().replaceAll("[0-9]+", "0"));
     }
 
     private static boolean sameShape(JsonText.Node first, JsonText.Node second, int depth) {
@@ -265,6 +354,13 @@ public final class SessionLifeChecker {
             JsonText.Node other = second.get(entry.getKey());
             if (STATUS_KEYS.contains(entry.getKey().toLowerCase(java.util.Locale.ROOT))
                     && !value.getRaw().equals(other.getRaw())) {
+                return false;
+            }
+            // A result text such as "unauthorized" must not replace the data.
+            if (RESULT_KEYS.contains(entry.getKey().toLowerCase(Locale.ROOT))
+                    && !value.isObject()
+                    && !value.isArray()
+                    && !sameValue(value, other)) {
                 return false;
             }
             if (!sameShape(value, other, depth + 1)) {
@@ -293,7 +389,10 @@ public final class SessionLifeChecker {
             if ("wss".equalsIgnoreCase(scheme) || "ws".equalsIgnoreCase(scheme)) {
                 target = HandshakeCapture.toHttpUri(target);
             }
-            HttpClient http = HttpClient.newBuilder().connectTimeout(replyTimeout).build();
+            HttpClient.Builder client = HttpClient.newBuilder().connectTimeout(replyTimeout);
+            // Use the ZAP proxy, so the target does not see the address of the tester.
+            ActiveWsClient.applyZapProxy(client);
+            HttpClient http = client.build();
             HttpRequest.Builder builder =
                     HttpRequest.newBuilder(target).timeout(replyTimeout);
             String method =

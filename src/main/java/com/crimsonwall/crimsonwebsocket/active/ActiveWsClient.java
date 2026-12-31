@@ -115,7 +115,7 @@ public final class ActiveWsClient {
 
     /** Applies the ZAP upstream HTTP proxy chain when one is configured. */
     @SuppressWarnings("deprecation")
-    private static void applyZapProxy(HttpClient.Builder builder) {
+    static void applyZapProxy(HttpClient.Builder builder) {
         try {
             org.parosproxy.paros.model.Model model =
                     org.parosproxy.paros.model.Model.getSingleton();

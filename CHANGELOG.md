@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- Without `allowWriteReplay`, more unclear frames are skipped. Examples are nested operation
+  names, unread array strings, persisted query ids and SQL text.
+- Subscribe calls are reads again.
+- The logout test does not report a denial after logout, or a probe that fails before logout.
+- The TLS check uses the ZAP proxy settings with `insecureTls` on. The logout request that does
+  not use the ZAP transport also uses the ZAP HTTP proxy.
 - Without `allowWriteReplay`, replay and channel scan send only frames that are clearly reads.
   Operation names, stored GraphQL queries and unclear frames are checked. The scan reports the
   number of frames that it did not use.

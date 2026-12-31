@@ -235,6 +235,10 @@ the rule changes. Action types:
 - Stop capture also stops the mutation and drop rules and the passive scan.
 - Without `allowWriteReplay`, replay and channel scan send only frames that are clearly reads. A
   frame in doubt is not sent. This includes stored GraphQL queries.
+  It also includes SQL text, a `payload.id` without query text, and unread array strings. A read
+  can be skipped for this reason. The word check cannot know each verb that changes data.
+- `logoutTest` needs a probe that succeeds before logout. It reports nothing when a result text
+  changes or the reply after logout is a denial.
 - The TLS certificate check uses the ZAP HTTP proxy (basic authentication only). With a SOCKS
   proxy it gives a warning and does not run.
 - Injection requires a stored proxy for the channel. Channels opened before the add-on loaded

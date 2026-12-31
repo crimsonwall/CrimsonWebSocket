@@ -95,7 +95,17 @@ public final class AuthReplayChecker {
                     "apply",
                     "close",
                     "unlock",
-                    "unsubscribe");
+                    "unsubscribe",
+                    "deactivate",
+                    "activate",
+                    "wipe",
+                    "erase",
+                    "freeze",
+                    "suspend",
+                    "terminate",
+                    "reboot",
+                    "restart",
+                    "shutdown");
 
     // These words name a change only at the start of a name, such as "openTicket".
     // In "getOpenOrders" they describe the data.
@@ -119,13 +129,14 @@ public final class AuthReplayChecker {
                     "watch",
                     "retrieve",
                     "download",
-                    "preview");
+                    "preview",
+                    // A subscribe call asks for data. "unsubscribe" is a different word.
+                    "subscribe");
 
     // These words show a read only when they are the full name part.
     private static final Set<String> READ_NAMES =
             Set.of(
                     "count",
-                    "subscribe",
                     "subscription",
                     "ping",
                     "status",
@@ -167,6 +178,10 @@ public final class AuthReplayChecker {
                     "hash",
                     "sha256Hash",
                     "persistedQuery");
+
+    // These keys hold command text, such as SQL. The check cannot understand it.
+    private static final Set<String> COMMAND_TEXT_KEYS =
+            Set.of("sql", "statement", "stmt", "cql", "script");
 
     // Words that only say that a frame is a request.
     private static final Set<String> ENVELOPE_WORDS =
@@ -674,10 +689,7 @@ public final class AuthReplayChecker {
             return false;
         }
         List<String> required = new ArrayList<>(names.actions);
-        // A specific name, such as "getUser", tells that "name" is only data.
-        if (names.actions.stream().noneMatch(n -> words(n).size() > 1 && isReadName(n))) {
-            required.addAll(names.weak);
-        }
+        required.addAll(names.weak);
         boolean read = false;
         boolean specific = false;
         for (String name : required) {
@@ -713,13 +725,22 @@ public final class AuthReplayChecker {
                 || last.equals(List.of("connection", "init"));
     }
 
+    /**
+     * Returns true when a name tells that a "name" value at or below it is only data. Examples are
+     * "getUser" and "subscribe".
+     */
+    private static boolean isSpecificRead(String name) {
+        List<String> words = words(name);
+        return isReadName(name) && (words.size() > 1 || words.contains("subscribe"));
+    }
+
     /** The names that a frame carries. */
     private static final class Names {
         // Each name. The write check reads this list.
         final List<String> all = new ArrayList<>();
         // Names that must read data.
         final List<String> actions = new ArrayList<>();
-        // Names that must read data when no action is specific.
+        // Names that must read data. No specific action covers them.
         final List<String> weak = new ArrayList<>();
         // The frame has a part that the check cannot understand.
         boolean doubt;
@@ -729,6 +750,13 @@ public final class AuthReplayChecker {
         void action(String name) {
             all.add(name);
             actions.add(name);
+        }
+
+        /** Adds a value to the write check. A text with spaces is data, not a name. */
+        void check(String value) {
+            if (value.chars().noneMatch(Character::isWhitespace)) {
+                all.add(value);
+            }
         }
     }
 
@@ -750,7 +778,7 @@ public final class AuthReplayChecker {
     private static void collectNames(String text, Names names) {
         try {
             if (text.startsWith("{")) {
-                collectNames(JsonText.parse(text), names, 0);
+                collectNames(JsonText.parse(text), names, 0, false);
                 return;
             }
             int array = text.indexOf('[');
@@ -790,22 +818,45 @@ public final class AuthReplayChecker {
             return;
         }
         List<JsonText.Node> items = node.getElements();
+        String operation = null;
+        // The number of items that the check reads as names.
+        int used = 0;
         String event = JsonText.scalarString(items.get(0));
         if (items.get(0).isString() && event != null) {
             names.action(event);
+            operation = event;
+            used = 1;
             // In ["call", "deleteUser"] the second item is the operation.
             if (items.size() > 1
                     && items.get(1).isString()
                     && words(event).stream().allMatch(ENVELOPE_WORDS::contains)) {
-                names.action(JsonText.string(items.get(1)));
+                operation = JsonText.string(items.get(1));
+                names.action(operation);
+                used = 2;
             }
         }
-        for (JsonText.Node element : items) {
-            collectNames(element, names, 1);
+        boolean read = operation != null && isReadName(operation);
+        boolean shadow = operation != null && isSpecificRead(operation);
+        for (int i = 0; i < items.size(); i++) {
+            JsonText.Node element = items.get(i);
+            if (i >= used && element.isString()) {
+                // A string after a read name is data. Other strings can name an operation.
+                if (!read) {
+                    names.doubt = true;
+                }
+                names.check(JsonText.string(element));
+            }
+            collectNames(element, names, 1, shadow);
         }
     }
 
-    private static void collectNames(JsonText.Node node, Names names, int depth) {
+    /**
+     * Reads the names of a JSON value.
+     *
+     * @param shadow true when a specific read name at a higher level covers "name" values
+     */
+    private static void collectNames(
+            JsonText.Node node, Names names, int depth, boolean shadow) {
         if (node == null || !node.isObject() && !node.isArray()) {
             return;
         }
@@ -816,7 +867,7 @@ public final class AuthReplayChecker {
         }
         if (node.isArray()) {
             for (JsonText.Node element : node.getElements()) {
-                collectNames(element, names, depth + 1);
+                collectNames(element, names, depth + 1, shadow);
             }
             return;
         }
@@ -829,22 +880,64 @@ public final class AuthReplayChecker {
         if (!document && isStoredQuery(node)) {
             names.doubt = true;
         }
+        // Find the action names of this object first. They cover its "name" values.
+        boolean covered = shadow;
+        boolean readHere = false;
+        boolean envelopeHere = false;
+        for (JsonText.Entry entry : node.getEntries()) {
+            String key = entry.getKey().toLowerCase(Locale.ROOT);
+            JsonText.Node value = entry.getValue();
+            if (!value.isString()
+                    || !isActionKey(key)
+                    || document && "operationname".equals(key)) {
+                continue;
+            }
+            String name = JsonText.string(value);
+            List<String> words = words(name);
+            covered |= isSpecificRead(name);
+            readHere |= isReadName(name);
+            envelopeHere |= !words.isEmpty() && words.stream().allMatch(ENVELOPE_WORDS::contains);
+        }
+        // In {"method":"call","params":["wipeUsers"]} a list item names the operation.
+        boolean positional = envelopeHere && !readHere && !covered;
         for (JsonText.Entry entry : node.getEntries()) {
             String key = entry.getKey().toLowerCase(Locale.ROOT);
             JsonText.Node value = entry.getValue();
             String scalar = value.isString() ? JsonText.string(value) : null;
-            if (scalar != null && (ACTION_KEYS.contains(key) || "target".equals(key))) {
-                names.action(scalar);
-            } else if (scalar != null && document && "operationname".equals(key)) {
+            if (scalar != null && document && "operationname".equals(key)) {
                 names.all.add(scalar);
-            } else if (scalar != null && OPERATION_KEYS.contains(key)) {
+            } else if (scalar != null && isActionKey(key)) {
                 names.action(scalar);
             } else if (scalar != null && WEAK_OPERATION_KEYS.contains(key)) {
-                names.weak.add(scalar);
+                names.check(scalar);
+                if (!covered) {
+                    names.weak.add(scalar);
+                }
+            } else if (scalar != null && COMMAND_TEXT_KEYS.contains(key)) {
+                names.doubt = true;
+            } else if (isActionKey(key) && (value.isObject() || value.isArray())) {
+                // The object holds the operation. No higher action covers its names.
+                int before = names.actions.size() + names.weak.size();
+                if (NESTED_KEYS.contains(key)) {
+                    collectNames(value, names, depth + 1, false);
+                }
+                if (before == names.actions.size() + names.weak.size()) {
+                    names.doubt = true;
+                }
             } else if (NESTED_KEYS.contains(key)) {
-                collectNames(value, names, depth + 1);
+                if (positional
+                        && value.isArray()
+                        && value.getElements().stream().anyMatch(JsonText.Node::isString)) {
+                    names.doubt = true;
+                }
+                collectNames(value, names, depth + 1, covered);
             }
         }
+    }
+
+    /** Returns true for a key that holds the name of an action or an operation. */
+    private static boolean isActionKey(String key) {
+        return ACTION_KEYS.contains(key) || OPERATION_KEYS.contains(key) || "target".equals(key);
     }
 
     /** Returns true when an object asks for a stored query and shows no query text. */
@@ -860,7 +953,9 @@ public final class AuthReplayChecker {
                 || payload.get("query") != null) {
             return false;
         }
-        return STORED_QUERY_KEYS.stream().anyMatch(key -> payload.get(key) != null);
+        // An "id" without query text can also name a stored query.
+        return payload.get("id") != null
+                || STORED_QUERY_KEYS.stream().anyMatch(key -> payload.get(key) != null);
     }
 
     /**

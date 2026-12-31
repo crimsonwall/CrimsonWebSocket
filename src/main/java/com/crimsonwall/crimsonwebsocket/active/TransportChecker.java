@@ -102,9 +102,10 @@ public final class TransportChecker {
      * @param client the active client used to open the test connection
      */
     public TransportChecker(ActiveWsClient client) {
+        // Insecure TLS uses no native transport, but the ZAP proxy settings still apply.
         this(
                 client,
-                client != null && client.isUsingNativeTransport()
+                ActiveWsClient.zapRuntimeAvailable()
                         ? TransportChecker::zapRoute
                         : host -> ProxyRoute.DIRECT);
     }
