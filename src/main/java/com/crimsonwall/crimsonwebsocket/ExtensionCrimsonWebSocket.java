@@ -100,6 +100,11 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
     private final List<Runnable> profileListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
     private volatile int selectedChannelId = -1;
 
+    // Guards publishStopped. A replay cannot publish while the unload closes the events.
+    private final Object publishLock = new Object();
+    // True after the unload. A late replay must not register the publisher again.
+    private boolean publishStopped;
+
     /** Creates the extension. */
     @SuppressWarnings("this-escape")
     public ExtensionCrimsonWebSocket() {
@@ -226,6 +231,19 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
 
     @Override
     public void unload() {
+        try {
+            release();
+        } finally {
+            // Close the events last. Do this also when an earlier step fails.
+            synchronized (publishLock) {
+                publishStopped = true;
+                CoverageEvents.close();
+            }
+        }
+    }
+
+    /** Stops the work of the add-on and frees its resources. */
+    private void release() {
         detach();
         proxies.clear();
         store.clear();
@@ -451,9 +469,24 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
         try {
             return websocket.getChannels(new WebSocketChannelDTO());
         } catch (Exception e) {
-            LOGGER.warn("Failed to list WebSocket channels", e);
+            // ZAP closes the database during a session change. The panel asks again later.
+            if (isClosedConnection(e)) {
+                LOGGER.debug("Cannot list WebSocket channels: the database is closed", e);
+            } else {
+                LOGGER.warn("Failed to list WebSocket channels", e);
+            }
             return List.of();
         }
+    }
+
+    /** True when a cause of the error is a closed database connection. */
+    static boolean isClosedConnection(Throwable error) {
+        for (Throwable t = error; t != null; t = t.getCause()) {
+            if (t instanceof java.sql.SQLNonTransientConnectionException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -537,6 +570,25 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
         return "c2s".equalsIgnoreCase(direction) || "s2c".equalsIgnoreCase(direction);
     }
 
+    /** Tells other add-ons that a replay ran on the channel of a frame. */
+    private boolean published(FrameRecord record, boolean sent) {
+        if (sent) {
+            for (var channel : channels()) {
+                if (channel.getId() != null
+                        && channel.getId().longValue() == record.getChannelId()) {
+                    synchronized (publishLock) {
+                        // A replay can end after the unload. Do not publish then.
+                        if (!publishStopped) {
+                            CoverageEvents.publish(
+                                    "WSTG-CLNT-10", "GET", channel.getUrl(), "", true);
+                        }
+                    }
+                }
+            }
+        }
+        return sent;
+    }
+
     /**
      * Replays a captured frame.
      *
@@ -557,18 +609,21 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
         }
         String payload = record.getForwarded() != null ? record.getForwarded() : record.getPayload();
         if (payload != null) {
-            return inject(record.getChannelId(), targetDirection, record.getOpcode(), payload);
+            return published(
+                    record, inject(record.getChannelId(), targetDirection, record.getOpcode(), payload));
         }
         byte[] raw = record.getRawPayload();
         if (raw != null) {
-            return injectBytes(record.getChannelId(), targetDirection, record.getOpcode(), raw);
+            return published(
+                    record,
+                    injectBytes(record.getChannelId(), targetDirection, record.getOpcode(), raw));
         }
         return false;
     }
 
     /**
      * Refuses active injection or replay in Safe mode and for out-of-scope targets in Protected
-     * mode.
+     * mode. Both modes also refuse a channel with an unknown URL.
      *
      * @param channelId target channel
      * @throws IllegalStateException when the ZAP mode or scope blocks the action
@@ -595,6 +650,8 @@ public class ExtensionCrimsonWebSocket extends ExtensionAdaptor {
                 // Use the captured URL when it cannot be parsed.
             }
             new com.crimsonwall.crimsonwebsocket.active.SafetyGate().checkTarget(target);
+        } else {
+            new com.crimsonwall.crimsonwebsocket.active.SafetyGate().checkUnknownTarget();
         }
     }
 

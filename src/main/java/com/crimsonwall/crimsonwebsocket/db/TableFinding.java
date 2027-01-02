@@ -38,7 +38,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.parosproxy.paros.db.DatabaseException;
 import org.parosproxy.paros.db.DbUtils;
-import org.parosproxy.paros.db.paros.ParosAbstractTable;
 
 /**
  * Session database table for findings.
@@ -46,11 +45,12 @@ import org.parosproxy.paros.db.paros.ParosAbstractTable;
  * <p>The table follows the ZAP session life cycle. Every method returns a safe value when no
  * connection exists.
  */
-public class TableFinding extends ParosAbstractTable {
+public class TableFinding extends FollowingTable {
 
     private static final Logger LOGGER = LogManager.getLogger(TableFinding.class);
 
-    static final String TABLE_NAME = "crimsonwebsocket_findings";
+    // Use upper case. DbUtils.hasTable compares the case, and HSQLDB saves names in upper case.
+    static final String TABLE_NAME = "CRIMSONWEBSOCKET_FINDINGS";
 
     private static final int MAX_TEXT = 100_000;
 
@@ -168,6 +168,7 @@ public class TableFinding extends ParosAbstractTable {
      * @return true when the row was written
      */
     public synchronized boolean insert(Finding finding, String dedupeKey) {
+        reconnectWhenReplaced();
         if (psInsert == null || finding == null) {
             return false;
         }
@@ -209,6 +210,7 @@ public class TableFinding extends ParosAbstractTable {
 
     /** Updates the stored repeat count for a finding key. */
     public synchronized boolean updateCount(String dedupeKey, int count) {
+        reconnectWhenReplaced();
         if (connection == null || dedupeKey == null) {
             return false;
         }
@@ -228,6 +230,7 @@ public class TableFinding extends ParosAbstractTable {
 
     /** Deletes one finding by its dedupe key. */
     public synchronized boolean deleteByDedupeKey(String dedupeKey) {
+        reconnectWhenReplaced();
         if (connection == null || dedupeKey == null) {
             return false;
         }
@@ -249,6 +252,7 @@ public class TableFinding extends ParosAbstractTable {
      */
     public synchronized List<Finding> loadAll() {
         List<Finding> out = new ArrayList<>();
+        reconnectWhenReplaced();
         if (connection == null) {
             return out;
         }
@@ -272,6 +276,7 @@ public class TableFinding extends ParosAbstractTable {
      */
     public synchronized List<Finding> loadLast(int maximum) {
         List<Finding> out = new ArrayList<>();
+        reconnectWhenReplaced();
         if (connection == null) {
             return out;
         }
@@ -407,6 +412,7 @@ public class TableFinding extends ParosAbstractTable {
 
     /** Deletes all saved findings. */
     public synchronized void deleteAll() {
+        reconnectWhenReplaced();
         if (connection == null) {
             return;
         }

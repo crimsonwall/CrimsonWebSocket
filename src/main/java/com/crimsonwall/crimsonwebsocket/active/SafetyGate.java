@@ -17,6 +17,7 @@
  */
 package com.crimsonwall.crimsonwebsocket.active;
 
+import com.crimsonwall.crimsonwebsocket.ui.Msg;
 import java.net.URI;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -92,6 +93,18 @@ public final class SafetyGate {
                 throw new IllegalStateException(
                         "Target is out of scope in Protected mode: " + uri);
             }
+        }
+    }
+
+    /**
+     * Checks a send to a target with an unknown URL. The scope of such a target cannot be checked.
+     *
+     * @throws IllegalStateException in Safe mode and in Protected mode
+     */
+    public void checkUnknownTarget() {
+        Control.Mode mode = modeProvider.get();
+        if (mode == Control.Mode.safe || mode == Control.Mode.protect) {
+            throw new IllegalStateException(Msg.get("crimsonwebsocket.safety.unknownUrl"));
         }
     }
 

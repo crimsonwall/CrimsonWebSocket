@@ -538,7 +538,8 @@ public class FindingsTab extends JPanel {
                     ev -> {
                         try {
                             extension.replay(finding.getFrameId(), "");
-                        } catch (IOException ex) {
+                        } catch (IOException | IllegalStateException ex) {
+                            // The ZAP mode or scope can refuse the replay. Show the reason.
                             detail.setText(
                                     Msg.get(
                                             "crimsonwebsocket.composer.replayFailed",

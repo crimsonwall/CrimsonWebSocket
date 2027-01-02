@@ -146,6 +146,11 @@ public final class AnalysisFeature {
         try {
             Model.getSingleton().getDb().addDatabaseListener(tableFrame);
             Model.getSingleton().getDb().addDatabaseListener(tableFinding);
+            // ZAP opened the database already, and a close removes the listeners. Each table
+            // asks for the present database before it reads or writes.
+            var database = Model.getSingleton().getDb();
+            tableFrame.follow(database::getDatabaseServer);
+            tableFinding.follow(database::getDatabaseServer);
         } catch (RuntimeException e) {
             LOGGER.warn("Cannot register the database tables; frames are not saved", e);
         }

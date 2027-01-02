@@ -29,7 +29,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.parosproxy.paros.db.DatabaseException;
 import org.parosproxy.paros.db.DbUtils;
-import org.parosproxy.paros.db.paros.ParosAbstractTable;
 
 /**
  * Session database table for captured frames.
@@ -37,11 +36,12 @@ import org.parosproxy.paros.db.paros.ParosAbstractTable;
  * <p>The table follows the ZAP session life cycle. ZAP calls {@code reconnect} when a session
  * opens. Every method returns a safe value when no connection exists.
  */
-public class TableFrame extends ParosAbstractTable {
+public class TableFrame extends FollowingTable {
 
     private static final Logger LOGGER = LogManager.getLogger(TableFrame.class);
 
-    static final String TABLE_NAME = "crimsonwebsocket_frames";
+    // Use upper case. DbUtils.hasTable compares the case, and HSQLDB saves names in upper case.
+    static final String TABLE_NAME = "CRIMSONWEBSOCKET_FRAMES";
 
     /** Largest text payload that the table keeps, in characters. */
     static final int MAX_TEXT = 512_000;
@@ -118,6 +118,7 @@ public class TableFrame extends ParosAbstractTable {
      * @return true when the row was written
      */
     public synchronized boolean insert(FrameRecord record) {
+        reconnectWhenReplaced();
         if (psInsert == null) {
             return false;
         }
@@ -158,6 +159,7 @@ public class TableFrame extends ParosAbstractTable {
      */
     public synchronized List<FrameRecord> loadAll() {
         List<FrameRecord> out = new ArrayList<>();
+        reconnectWhenReplaced();
         if (connection == null) {
             return out;
         }
@@ -219,6 +221,7 @@ public class TableFrame extends ParosAbstractTable {
      */
     public synchronized List<FrameRecord> loadNewest(int maximum, long maxBytes) {
         List<FrameRecord> out = new ArrayList<>();
+        reconnectWhenReplaced();
         if (connection == null) {
             return out;
         }
@@ -275,6 +278,7 @@ public class TableFrame extends ParosAbstractTable {
 
     /** Deletes all saved frames. */
     public synchronized void deleteAll() {
+        reconnectWhenReplaced();
         if (connection == null) {
             return;
         }

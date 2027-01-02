@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- MCP tools for AI clients. They load only when the ZAP MCP add-on is installed. Results are redacted.
+- Test results are published on the ZAP event bus, for example for Crimson Assist.
+
+### Fixed
+
+- Frames and findings are saved to the session, also after a new session, "Save as" or a snapshot.
+- A saved session with frames or findings opens again and shows them.
+- A session change no longer writes warnings about a closed database to the log.
+- Safe mode and Protected mode refuse a send on a channel with an unknown URL.
+- The Findings tab shows the reason when the ZAP mode or scope refuses a replay.
+- No test result is published after the add-on unloads.
+
 ## [0.5.3] - 2026-12-31
 
 ### Changed
